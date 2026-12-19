@@ -43,11 +43,23 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build the extension zip
-        # The EGO-ready layout: the extension files at the archive root.
+      - name: Install packaging dependencies
         run: |
-          mkdir -p dist
-          (cd extension && zip -qr ../dist/llama-swap-indicator.zip .)
+          sudo apt-get update
+          sudo apt-get install -y zip unzip libglib2.0-bin
+
+      - name: Build the extension zip
+        run: tools/build-ego.sh
+
+      - name: Check that the installer can compile the bundled schema
+        run: |
+          install_dir=$(mktemp -d)
+          trap 'rm -rf "$install_dir"' EXIT
+          unzip -q dist/llama-swap-indicator.zip -d "$install_dir"
+          test -f "$install_dir/extension.js"
+          test ! -e "$install_dir/schemas/gschemas.compiled"
+          glib-compile-schemas --strict "$install_dir/schemas"
+          test -s "$install_dir/schemas/gschemas.compiled"
 
       - name: Validate with Shexli
         run: |
