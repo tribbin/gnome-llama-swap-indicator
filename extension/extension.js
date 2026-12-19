@@ -132,10 +132,12 @@ class ServerIndicator {
         this._readOnly = { activate: false, can_focus: false, hover: false };
         this._dataRowStyle = 'padding-top: 2px; padding-bottom: 2px;';
         this._nameItem = this._makeDataRow(label);
+        this._nameItem.style = this._dataRowStyle + ' margin-top: 6px;';
         // Bold on the label, not the item: font-weight on the item would
         // only inherit, and the theme's own rule on the label would beat it.
         this._nameItem.label.style = 'font-weight: bold;';
         this._statusItem = this._makeDataRow('');
+        this._statusItem.style = this._dataRowStyle + ' margin-bottom: 6px;';
 
         menu.addMenuItem(this._nameItem);
         menu.addMenuItem(this._statusItem);
@@ -851,6 +853,10 @@ class ServerIndicator {
             }
         });
         this._statusItem.actor.visible = want.length === 0;
+        this._sessionItems.forEach((item, i) => {
+            item.style = this._dataRowStyle + (i === want.length - 1
+                ? ' margin-bottom: 6px;' : '');
+        });
     }
 
     _iconFor(state) {
