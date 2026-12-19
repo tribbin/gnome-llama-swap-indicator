@@ -32,15 +32,6 @@ import { logState } from './js/logstate.js';
 
 const NAME = 'llama-swap-indicator';
 
-// The separator class name varies across shell versions; null when absent.
-function makeSeparator() {
-    const sep = PopupMenu.PopupSeparatorMenuItem ||
-                PopupMenu.PopupMenuSeparatorMenuItem ||
-                PopupMenu.PopupMenuSeparator ||
-                PopupMenu.SeparatorMenuItem;
-    return sep ? new sep() : null;
-}
-
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
 // 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
 // should remain visible in the open menu; normal rows keep their usual close.
@@ -51,27 +42,11 @@ function connectStayOpen(item, activate) {
     });
 }
 
-// A panel button with an icon, using whichever constructor this shell exposes.
+// Center the dropdown on the orb; BoxPointer clamps it at screen edges.
 function makeButton(label) {
-    let button;
-    if (typeof PanelMenu.Button.create === 'function')
-        button = PanelMenu.Button.create('image-missing', label, true);
-    else
-        // Center the dropdown on the orb. Shell's BoxPointer clamps it to
-        // the source monitor's work area when centering would cross an edge.
-        button = new PanelMenu.Button(0.5, label, false);
-    let icon = null;
-    for (const child of button.get_children()) {
-        if (child instanceof St.Icon) {
-            icon = child;
-            break;
-        }
-    }
-    if (!icon) {
-        icon = new St.Icon({ icon_size: 16 });
-        button.add_child(icon);
-    }
-    icon.set_icon_size(16);
+    const button = new PanelMenu.Button(0.5, label, false);
+    const icon = new St.Icon({ icon_size: 16 });
+    button.add_child(icon);
     return { button, icon };
 }
 
@@ -165,9 +140,8 @@ class ServerIndicator {
         menu.addMenuItem(this._nameItem);
         menu.addMenuItem(this._statusItem);
 
-        this._sep1 = makeSeparator();
-        if (this._sep1)
-            menu.addMenuItem(this._sep1);
+        this._sep1 = new PopupMenu.PopupSeparatorMenuItem();
+        menu.addMenuItem(this._sep1);
 
         // Sharing rows: a toggle row when the entry carries a status command
         // plus stop and start, otherwise up to two action rows.
@@ -203,9 +177,8 @@ class ServerIndicator {
             this._mgr.spawn('xdg-open', [this._serverUrl + '/ui']));
         menu.addMenuItem(this._open);
 
-        this._sep2 = makeSeparator();
-        if (this._sep2)
-            menu.addMenuItem(this._sep2);
+        this._sep2 = new PopupMenu.PopupSeparatorMenuItem();
+        menu.addMenuItem(this._sep2);
 
         // "Add server…" is deliberately not here: "Settings" already opens
         // the prefs, which is the short path to that. The
