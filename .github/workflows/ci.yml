@@ -43,13 +43,20 @@ jobs:
           sudo apt-get install -y zip unzip libglib2.0-bin
 
       - name: Build the extension zip
-        run: tools/build-ego.sh
+        id: package
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            archive=$(tools/build-ego.sh "$PWD/dist" "$GITHUB_REF_NAME")
+          else
+            archive=$(tools/build-ego.sh)
+          fi
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Check that the installer can compile the bundled schema
         run: |
           install_dir=$(mktemp -d)
           trap 'rm -rf "$install_dir"' EXIT
-          unzip -q dist/llama-swap-indicator.zip -d "$install_dir"
+          unzip -q "${{ steps.package.outputs.archive }}" -d "$install_dir"
           test -f "$install_dir/extension.js"
           test ! -e "$install_dir/schemas/gschemas.compiled"
           glib-compile-schemas --strict "$install_dir/schemas"
@@ -59,14 +66,14 @@ jobs:
         run: |
           python3 -m venv /tmp/shexli
           /tmp/shexli/bin/pip install shexli
-          /tmp/shexli/bin/shexli dist/llama-swap-indicator.zip
+          /tmp/shexli/bin/shexli "${{ steps.package.outputs.archive }}"
 
       - name: Upload artifact (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
         with:
           name: llama-swap-indicator
-          path: dist/llama-swap-indicator.zip
+          path: ${{ steps.package.outputs.archive }}
 
   release:
     runs-on: ubuntu-latest
@@ -88,10 +95,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          asset="dist/llama-swap-indicator-${GITHUB_REF_NAME}.zip"
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/llama-swap-indicator.zip \
+            gh release upload "$GITHUB_REF_NAME" "$asset" \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/llama-swap-indicator.zip \
+            gh release create "$GITHUB_REF_NAME" "$asset" \
               --repo "$GITHUB_REPOSITORY" --generate-notes
           fi
