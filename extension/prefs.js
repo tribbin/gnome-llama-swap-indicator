@@ -41,7 +41,7 @@ let dropHintCssAdded = false;
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        const extPath = this.path || this.dir;
+        const extPath = this.path;
         const cfg = readConfig(extPath);
         // local working copy; the rows mutate these entries and the whole list
         // is written back on every change

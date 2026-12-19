@@ -42,27 +42,11 @@ function connectStayOpen(item, activate) {
     });
 }
 
-// A panel button with an icon, using whichever constructor this shell exposes.
+// Center the dropdown on the orb; BoxPointer clamps it at screen edges.
 function makeButton(label) {
-    let button;
-    if (typeof PanelMenu.Button.create === 'function')
-        button = PanelMenu.Button.create('image-missing', label, true);
-    else
-        // Center the dropdown on the orb. Shell's BoxPointer clamps it to
-        // the source monitor's work area when centering would cross an edge.
-        button = new PanelMenu.Button(0.5, label, false);
-    let icon = null;
-    for (const child of button.get_children()) {
-        if (child instanceof St.Icon) {
-            icon = child;
-            break;
-        }
-    }
-    if (!icon) {
-        icon = new St.Icon({ icon_size: 16 });
-        button.add_child(icon);
-    }
-    icon.set_icon_size(16);
+    const button = new PanelMenu.Button(0.5, label, false);
+    const icon = new St.Icon({ icon_size: 16 });
+    button.add_child(icon);
     return { button, icon };
 }
 
