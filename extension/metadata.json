@@ -1,0 +1,9 @@
+{
+  "uuid": "llama-swap-indicator@tribbin.github.io",
+  "name": "llama-swap indicator",
+  "description": "Panel indicator for llama-swap servers. One icon per server: live state (idle, loading, ready, busy, down), loaded model, prefill progress and generation speed, optional sharing controls and model unload. Settings live in the extension prefs; API keys in the Secret Service.",
+  "url": "https://github.com/tribbin/gnome-llama-swap-indicator",
+  "shell-version": [
+    "46", "47", "48", "49"
+  ]
+}

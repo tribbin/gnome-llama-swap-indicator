@@ -1,0 +1,444 @@
+// Test harness for the llama-swap indicator's config, keyring, and sharing
+// modules, against the live GSettings/dconf backend and the live Secret
+// Service.
+//
+// Run with:  timeout 120 gjs -m test/test.mjs
+//
+// The timeout wrapper is the hard watchdog: this gjs build exposes no way to
+// force-exit from inside, so an external SIGTERM is the only guaranteed way
+// out of a hung D-Bus call.
+//
+// Non-destructive to real data: the keyring tests only touch dedicated
+// 'test-harness-*' map keys in the single JSON-map item (every write is a
+// read-modify-write, so real keys are preserved) and remove them at the end;
+// the config tests snapshot the live config and restore it afterwards.
+//
+// It does NOT load extension.js or prefs.js, which need the GNOME Shell
+// runtime; the prefs dialog is covered headlessly by prefs-headless.mjs.
+import GLib from 'gi://GLib';
+import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
+         bumpKeyGeneration, onChange } from '../extension/js/config.js';
+import { getKey, setKey, clearKey, hasKey, invalidate, cacheFresh,
+         setCacheTtlForTest, CACHE_TTL_MS } from '../extension/js/keyring.js';
+import { parseShareState, sharePlan, shareRowText, shareClickAction,
+         shareToggleAvailable, shareStatusAsync, shareRun,
+         expandArgv } from '../extension/js/sharing.js';
+
+// The extension directory, resolved relative to this test file (gjs in this
+// build does not expose the URL constructor, so parse the file:// URL by hand).
+const _url = import.meta.url.replace(/^file:\/\//, '');
+const HERE = GLib.path_get_dirname(_url);
+const EXT_PATH = GLib.build_filenamev([HERE, '..', 'extension']);
+
+// Keyring map keys reserved for this harness; never the real 'api-key' key.
+// Storage is a single JSON-map item and every write is a read-modify-write,
+// so these can be set and removed without touching any real key.
+const TEST_SLOT_A = 'test-harness-a';
+const TEST_SLOT_B = 'test-harness-b';
+
+let failures = 0;
+let passes = 0;
+
+function check(label, cond, extra) {
+    if (cond) {
+        passes++;
+        print(`  ok   ${label}${extra ? ' (' + extra + ')' : ''}`);
+    } else {
+        failures++;
+        print(`  FAIL ${label}${extra ? ' (' + extra + ')' : ''}`);
+    }
+}
+
+function section(name) {
+    print(`\n== ${name} ==`);
+}
+
+// Run an async operation to completion with a timeout, then report. The
+// libsecret calls complete via the D-Bus main context, so a GLib.MainLoop
+// must be running for the callback (and the timeout) to fire.
+//
+// fn is deferred by one idle callback on purpose: a synchronous completion
+// would call loop.quit() before loop.run(), and a quit issued before run is
+// swallowed, leaving the loop spinning forever.
+function asyncOp(label, fn) {
+    return new Promise(resolve => {
+        const loop = GLib.MainLoop.new(null, false);
+        let done = false;
+        let timeoutId = 0;
+        const finish = (ok, extra) => {
+            if (done)
+                return;
+            done = true;
+            if (timeoutId) {
+                GLib.source_remove(timeoutId);
+                timeoutId = 0;
+            }
+            check(label, ok, extra);
+            loop.quit();
+            resolve();
+        };
+        // Safety timeout so a hung D-Bus call does not block forever. Removed
+        // in finish so it cannot fire into a later loop.
+        timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 8000, () => {
+            finish(false, 'timeout');
+            return false;
+        });
+        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            try {
+                fn(finish);
+            } catch (e) {
+                finish(false, 'threw: ' + e.message);
+            }
+            return false;
+        });
+        loop.run();
+    });
+}
+
+async function main() {
+    section('config.js helpers');
+
+    const e1 = normalizeEntry({ url: 'http://x:9000' });
+    check('normalizeEntry generates an id', typeof e1.id === 'string' && e1.id.length > 0);
+    check('normalizeEntry defaults keySlot to id', e1.keySlot === e1.id);
+    check('normalizeEntry defaults enabled true', e1.enabled === true);
+    check('normalizeEntry defaults notify false', e1.notify === false);
+    const e2 = normalizeEntry({ id: 'fixed', keySlot: 'api-key', url: 'http://y' });
+    check('normalizeEntry keeps a given id', e2.id === 'fixed');
+    check('normalizeEntry keeps a given keySlot', e2.keySlot === 'api-key');
+
+    check('displayName uses the name', displayName({ name: 'home', url: 'http://h:9000' }) === 'home');
+    check('displayName falls back to host', displayName({ name: '', url: 'http://example.com:9000/x' }) === 'example.com');
+
+    check('urlParses accepts http', urlParses('http://127.0.0.1:9000') === true);
+    check('urlParses rejects garbage', urlParses('not a url') === false);
+
+    section('config.js (GSettings/dconf) round-trip');
+
+    // Snapshot the live config so the tests can write and restore it.
+    const snapshot = readConfig(EXT_PATH);
+    try {
+        const testServers = [
+            normalizeEntry({ id: 'test-a', name: 'A', url: 'http://a:9001' }),
+            normalizeEntry({ id: 'test-b', name: 'B', url: 'http://b:9002', enabled: false }),
+        ];
+        writeConfig(EXT_PATH, { servers: testServers, pollSeconds: 11 });
+        const cfg1 = readConfig(EXT_PATH);
+        check('servers round-trip count', cfg1.servers.length === 2,
+            `got ${cfg1.servers.length}`);
+        check('servers round-trip url', cfg1.servers[0].url === 'http://a:9001',
+            `got '${cfg1.servers[0].url}'`);
+        check('servers round-trip enabled flag', cfg1.servers[1].enabled === false);
+        check('pollSeconds round-trips', cfg1.pollSeconds === 11,
+            `got ${cfg1.pollSeconds}`);
+
+        // poll-seconds range: setting 0 should be rejected by the schema range.
+        writeConfig(EXT_PATH, { pollSeconds: 0 });
+        const cfg2 = readConfig(EXT_PATH);
+        check('pollSeconds=0 clamped or rejected (>=1)', cfg2.pollSeconds >= 1,
+            `got ${cfg2.pollSeconds}`);
+
+        // API key change counter (the prefs -> shell notification channel).
+        // The keys live in the Secret Service, which gives the shell no change
+        // signal, so prefs bumps this counter and the shell watches it through
+        // onChange. See config.js bumpKeyGeneration.
+        check('readConfig returns a numeric keyGeneration',
+            typeof readConfig(EXT_PATH).keyGeneration === 'number');
+        const genBefore = readConfig(EXT_PATH).keyGeneration;
+        bumpKeyGeneration(EXT_PATH);
+        const genAfter = readConfig(EXT_PATH).keyGeneration;
+        check('bumpKeyGeneration increments the counter',
+            genAfter === genBefore + 1, `${genBefore} -> ${genAfter}`);
+
+        await asyncOp('bumpKeyGeneration fires onChange with key-generation',
+            (finish) => {
+                let gotKey = null;
+                const unsub = onChange(EXT_PATH, (cfg, key) => { gotKey = key; });
+                bumpKeyGeneration(EXT_PATH);
+                // The GSettings changed signal is delivered on the main
+                // context; give it a moment before unsubscribing.
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+                    unsub();
+                    check('onChange fired with key-generation',
+                        gotKey === 'key-generation', `got ${gotKey}`);
+                    finish(true);
+                    return false;
+                });
+            });
+    } finally {
+        // Restore the live config whatever happened above.
+        writeConfig(EXT_PATH, {
+            servers: snapshot.servers,
+            pollSeconds: snapshot.pollSeconds,
+            keyGeneration: snapshot.keyGeneration,
+        });
+    }
+    const restored = readConfig(EXT_PATH);
+    check('config restored after tests',
+        restored.servers.length === snapshot.servers.length &&
+        restored.pollSeconds === snapshot.pollSeconds);
+
+    section('keyring.js (Secret Service, single-item map)');
+
+    // The tests only ever touch these two map keys. Storage is a single item
+    // holding a JSON map and every write is a read-modify-write, so any key
+    // stored for a real server is preserved whatever happens below.
+
+    // hasKey before any set: this is a fresh process, so the in-process
+    // cache is cold and hasKey reads null without touching D-Bus.
+    // Deterministic, no flake risk from keyring residue.
+    check('hasKey() is null on a cold cache', hasKey(TEST_SLOT_A) === null);
+
+    await asyncOp('getKey resolves on a fresh slot', (finish) => {
+        getKey(TEST_SLOT_A, key => {
+            check('getKey returns null or string',
+                key === null || typeof key === 'string',
+                `got ${typeof key}`);
+            finish(true);
+        });
+    });
+
+    const keyA = 'test-key-a-' + Date.now();
+    const keyB = 'test-key-b-' + Date.now();
+
+    await asyncOp('setKey A resolves', (finish) => {
+        setKey(TEST_SLOT_A, keyA, ok => {
+            check('setKey reports success', ok === true);
+            finish(true);
+        });
+    });
+
+    // Drop the cache so the read below goes to the Secret Service for real.
+    await asyncOp('stored key survives a cache drop', (finish) => {
+        invalidate(TEST_SLOT_A);
+        getKey(TEST_SLOT_A, key => {
+            check('getKey returns the stored key', key === keyA,
+                `got '${key}'`);
+            finish(true);
+        });
+    });
+
+    await asyncOp('setKey B resolves', (finish) => {
+        setKey(TEST_SLOT_B, keyB, ok => {
+            check('setKey reports success', ok === true);
+            finish(true);
+        });
+    });
+
+    // The property the old per-attribute design failed: two slots must
+    // coexist in the one item, and clearing one must leave the other.
+    await asyncOp('key A preserved after B is set', (finish) => {
+        invalidate(TEST_SLOT_A);
+        getKey(TEST_SLOT_A, key => {
+            check('key A still stored', key === keyA, `got '${key}'`);
+            finish(true);
+        });
+    });
+
+    await asyncOp('key B readable alongside A', (finish) => {
+        invalidate(TEST_SLOT_B);
+        getKey(TEST_SLOT_B, key => {
+            check('key B stored', key === keyB, `got '${key}'`);
+            finish(true);
+        });
+    });
+
+    await asyncOp('clearKey A resolves', (finish) => {
+        clearKey(TEST_SLOT_A, ok => {
+            check('clearKey reports success', ok === true);
+            finish(true);
+        });
+    });
+
+    await asyncOp('clearing A leaves B alone', (finish) => {
+        invalidate();
+        getKey(TEST_SLOT_A, keyA2 => {
+            check('getKey returns null after clear', keyA2 === null,
+                `got '${keyA2}'`);
+            getKey(TEST_SLOT_B, keyB2 => {
+                check('key B untouched', keyB2 === keyB, `got '${keyB2}'`);
+                finish(true);
+            });
+        });
+    });
+
+    // An empty set removes the entry; with the map now empty the item is gone.
+    await asyncOp('setting an empty key removes the entry', (finish) => {
+        setKey(TEST_SLOT_B, '', ok => {
+            check('setKey(empty) reports success', ok === true);
+            invalidate(TEST_SLOT_B);
+            getKey(TEST_SLOT_B, key => {
+                check('getKey returns null after empty set', key === null,
+                    `got '${key}'`);
+                finish(true);
+            });
+        });
+    });
+
+    // TTL (the stale-key fix): cache entries expire, so a key written from
+    // the other process (the prefs dialog) is picked up without a 401 or a
+    // toggle. Pure check first, then the wiring with a shrunken TTL.
+    check('cacheFresh: fresh entry is fresh',
+        cacheFresh({ key: 'k', at: 1000 }, 1000 + CACHE_TTL_MS, CACHE_TTL_MS)
+            === true);
+    check('cacheFresh: entry older than the TTL is stale',
+        cacheFresh({ key: 'k', at: 1000 },
+                   1000 + CACHE_TTL_MS + 1, CACHE_TTL_MS) === false);
+    check('cacheFresh: missing entry is not fresh',
+        cacheFresh(null, 0, CACHE_TTL_MS) === false);
+
+    await asyncOp('expired key entry is re-read from the store', (finish) => {
+        setCacheTtlForTest(60);
+        setKey(TEST_SLOT_A, 'ttl-key', () => {
+            check('hasKey true while fresh', hasKey(TEST_SLOT_A) === true);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+                // past the 60 ms TTL: hasKey reports unknown and the next
+                // read goes to the Secret Service again
+                check('hasKey null while stale', hasKey(TEST_SLOT_A) === null);
+                getKey(TEST_SLOT_A, k => {
+                    check('re-read after the TTL returns the stored key',
+                        k === 'ttl-key', `got '${k}'`);
+                    check('hasKey true again after the re-read',
+                        hasKey(TEST_SLOT_A) === true);
+                    setCacheTtlForTest(CACHE_TTL_MS);
+                    setKey(TEST_SLOT_A, '', () => finish(true));
+                    return false;
+                });
+                return false;
+            });
+        });
+    });
+
+    section('sharing.js (status convention + plan)');
+
+    // Pure status convention: off/blocked first, then on/allowed, as whole
+    // words, case insensitive; empty output falls back to the exit code (0 = on).
+    check('blocked -> off', parseShareState('blocked\n', 0) === 'off');
+    check('allowed -> on', parseShareState('allowed\n', 0) === 'on');
+    check('off -> off', parseShareState('off', 0) === 'off');
+    check('on -> on', parseShareState('on', 0) === 'on');
+    check('BLOCKED case-insensitive', parseShareState('BLOCKED', 0) === 'off');
+    check('Allowed case-insensitive', parseShareState('Allowed', 0) === 'on');
+    check('off/blocked wins over on/allowed',
+        parseShareState('blocked not allowed', 0) === 'off');
+    check('empty output exit 0 -> on', parseShareState('', 0) === 'on');
+    check('empty output exit 1 -> unknown', parseShareState('', 1) === null);
+    check('empty output exit 3 -> unknown', parseShareState('', 3) === null);
+    check('unrecognized output -> unknown', parseShareState('huh', 0) === null);
+
+    // Whole-word matching: off/on embedded in a bigger word must not
+    // read as that state; punctuation still forms a word boundary.
+    check('word boundary: "office hours: allowed" -> on',
+        parseShareState('office hours: allowed', 0) === 'on');
+    check('word boundary: "connection: up" -> unknown',
+        parseShareState('connection: up', 0) === null);
+    check('word boundary: "(blocked)" -> off',
+        parseShareState('(blocked)', 0) === 'off');
+
+    // Plan selection: no stop+start means no row; a status command alone is
+    // not actionable.
+    check('no commands -> none', sharePlan({}).kind === 'none');
+    check('status only -> none', sharePlan({ shareStatus: 's' }).kind === 'none');
+    check('stop+start no status -> actions',
+        sharePlan({ shareStop: 'x', shareStart: 'y' }).kind === 'actions');
+    check('status+stop+start -> toggle',
+        sharePlan({ shareStatus: 's', shareStop: 'x', shareStart: 'y' }).kind === 'toggle');
+    check('stop only -> actions', sharePlan({ shareStop: 'x' }).kind === 'actions');
+
+    // Row text and click mapping.
+    check('row text on', shareRowText('on') === 'Sharing: allowed');
+    check('row text off', shareRowText('off') === 'Sharing: blocked');
+    check('row text unknown', shareRowText(null) === 'Sharing: unknown');
+    check('click on -> stop', shareClickAction('on') === 'stop');
+    check('click off -> start', shareClickAction('off') === 'start');
+    check('click unknown -> null', shareClickAction(null) === null);
+
+    // Toggle availability: clickable only when the state's action exists.
+    const tPlan = { kind: 'toggle', status: 's', stop: 'x', start: 'y' };
+    check('toggle on+stop available', shareToggleAvailable(tPlan, 'on') === true);
+    check('toggle off+start available', shareToggleAvailable(tPlan, 'off') === true);
+    check('toggle unknown unavailable', shareToggleAvailable(tPlan, null) === false);
+    check('toggle on without stop unavailable',
+        shareToggleAvailable({ kind: 'toggle', status: 's', stop: '', start: 'y' }, 'on') === false);
+    check('toggle off without start unavailable',
+        shareToggleAvailable({ kind: 'toggle', status: 's', stop: 'x', start: '' }, 'off') === false);
+
+    // Tilde expansion: the prefs command fields commonly hold
+    // commands that start with ~, and shell_parse_argv does not
+    // expand it (no shell is involved).
+    const home = GLib.get_home_dir();
+    check('expandArgv expands ~/path',
+        JSON.stringify(expandArgv(['~/x/y', 'arg'])) ===
+            JSON.stringify([home + '/x/y', 'arg']));
+    check('expandArgv expands a bare ~',
+        expandArgv(['~'])[0] === home);
+    check('expandArgv leaves other words alone',
+        JSON.stringify(expandArgv(['/usr/bin/x', '~/not/first', '~user/y'])) ===
+            JSON.stringify(['/usr/bin/x', '~/not/first', '~user/y']));
+    check('expandArgv tolerates empty input',
+        expandArgv([]).length === 0);
+
+    // shareRun hands the expanded argv to the caller's spawn.
+    let spawnGot = null;
+    const ran = shareRun({ shareStop: '~/git/tool.sh block' }, 'stop',
+        (cmd, args) => { spawnGot = [cmd, args]; });
+    check('shareRun ran the command', ran === true);
+    check('shareRun expanded ~ before spawning',
+        Boolean(spawnGot) && spawnGot[0] === home + '/git/tool.sh' &&
+            spawnGot[1].length === 1 && spawnGot[1][0] === 'block',
+        JSON.stringify(spawnGot));
+
+    // Async status read against real commands (the subprocess path).
+    await asyncOp('shareStatusAsync blocked -> off', (finish) => {
+        shareStatusAsync({ shareStatus: 'echo blocked' }, (r) => {
+            check('echo blocked -> off', Boolean(r) && r.state === 'off',
+                r ? JSON.stringify(r) : 'null');
+            finish(true);
+        });
+    });
+    await asyncOp('shareStatusAsync allowed -> on', (finish) => {
+        shareStatusAsync({ shareStatus: 'echo allowed' }, (r) => {
+            check('echo allowed -> on', Boolean(r) && r.state === 'on',
+                r ? JSON.stringify(r) : 'null');
+            finish(true);
+        });
+    });
+    await asyncOp('shareStatusAsync empty exit 0 -> on', (finish) => {
+        shareStatusAsync({ shareStatus: 'true' }, (r) => {
+            check('true (empty, exit 0) -> on', Boolean(r) && r.state === 'on',
+                r ? JSON.stringify(r) : 'null');
+            finish(true);
+        });
+    });
+    await asyncOp('shareStatusAsync missing command -> unknown', (finish) => {
+        shareStatusAsync({ shareStatus: 'nonexistent-cmd-xyz' }, (r) => {
+            check('missing command -> unknown', Boolean(r) && r.state === null,
+                r ? JSON.stringify(r) : 'null');
+            finish(true);
+        });
+    });
+    await asyncOp('shareStatusAsync no status -> null', (finish) => {
+        shareStatusAsync({ shareStop: 'x' }, (r) => {
+            check('no status command -> null', r === null, String(r));
+            finish(true);
+        });
+    });
+
+    section('summary');
+    print(`  ${passes} passed, ${failures} failed`);
+    if (failures > 0)
+        throw new Error(`${failures} check(s) failed`);
+}
+
+// Top-level await so a failure becomes a synchronous throw during module
+// evaluation, which gjs exits 1 on. A throw inside a .catch callback only
+// rejects the chained promise, and this build exits 0 on unhandled
+// rejections, so the promise-chain form silently passed failures.
+try {
+    await main();
+} catch (e) {
+    print(`FATAL: ${e.message}`);
+    if (e.stack)
+        print(e.stack);
+    throw e;
+}
