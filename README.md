@@ -41,7 +41,7 @@ back to the exit code, 0 meaning on.
 
 ## Tests
 
-`tools/run-tests.sh` runs all four gjs test harnesses (264 checks).
+Run the tests with `tools/run-tests.sh`.
 
 ## License
 
