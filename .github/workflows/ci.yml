@@ -21,21 +21,15 @@ jobs:
             gir1.2-adw-1 \
             gir1.2-secret-1 \
             gir1.2-soup-3.0 \
+            libglib2.0-bin \
             xvfb \
             dbus \
             gnome-keyring
 
       - name: Run test harnesses
-        # xvfb-run gives the prefs harness a display; dbus-run-session gives
-        # every harness a private session bus; the keyring daemon is started
-        # inside it and unlocked with the empty password a fresh runner has.
-        # The harnesses stub or snapshot-restore what they touch, so no live
-        # state is at risk.
-        run: |
-          xvfb-run -a dbus-run-session -- bash -c '
-            gnome-keyring-daemon --unlock --components=secrets <<< ""
-            tools/run-tests.sh
-          '
+        # xvfb-run gives prefs a display. The backend harness starts its own
+        # private bus, HOME, runtime directory and keyring via run-tests.sh.
+        run: xvfb-run -a tools/run-tests.sh
 
   build:
     runs-on: ubuntu-latest
