@@ -5,8 +5,18 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 output_dir=${1:-"$root/dist"}
+version=${2:-}
+if [ -n "$version" ]; then
+    case "$version" in
+        v[0-9]*) ;;
+        *) echo "invalid release tag: $version" >&2; exit 1 ;;
+    esac
+    case "$version" in
+        *[!A-Za-z0-9._-]*|*..*) echo "invalid release tag: $version" >&2; exit 1 ;;
+    esac
+fi
 mkdir -p "$output_dir"
-archive="$output_dir/llama-swap-indicator.zip"
+archive="$output_dir/llama-swap-indicator${version:+-$version}.zip"
 
 # zip updates existing archives, so remove an earlier build before excluding
 # the compiled schema. Otherwise it could survive as a stale archive member.
