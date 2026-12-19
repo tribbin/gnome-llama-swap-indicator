@@ -1,14 +1,12 @@
 // Config store for the llama-swap indicator: GSettings/dconf, non-secret
 // settings only (the API key lives in the Secret Service, see keyring.js).
 //
-// Trap: this shell build does not register extension schemas in the
-// process-wide schema source, so a plain Gio.Settings.new() throws "schema not
-// found" (an earlier attempt that let it throw took the session down). Load
-// the bundled schemas/gschemas.compiled via SettingsSchemaSource.new_from_directory
-// and construct with Gio.Settings.new_full(schema, null, null), which never
-// touches the registry. If that fails (missing compiled file, old GLib,
-// read-only dconf), readConfig falls back to a legacy JSON file at
-// ~/.config/llama-swap-indicator/config.json.
+// A plain Gio.Settings.new() cannot find a schema in the extension's private
+// directory (an earlier unhandled error disrupted the session). Load the
+// compiled schema from that directory explicitly. Standard GNOME extension
+// installs compile the XML; direct directory copies need the compiled file.
+// If initialization fails, use safe, non-persistent defaults rather than
+// letting a missing schema take down the Shell.
 //
 // The `servers` key holds a JSON array of server entries. A legacy single
 // `server-url` migrates lazily on the first read into a one-entry list; the
@@ -27,15 +25,15 @@ export function urlParses(url) {
     return Soup.Message.new('GET', url) !== null;
 }
 
-// Legacy file store, used only as a fallback when GSettings is unavailable.
-const CFG_DIR = GLib.build_filenamev(
-    [GLib.get_home_dir(), '.config', 'llama-swap-indicator']);
-const CFG_FILE = GLib.build_filenamev([CFG_DIR, 'config.json']);
-
 export const DEFAULTS = {
     servers: [],
     pollSeconds: 5,
+    keyGeneration: 0,
 };
+
+function safeDefaults() {
+    return { ...DEFAULTS, servers: [] };
+}
 
 let _settings = null;
 let _settingsTried = false;
@@ -58,13 +56,13 @@ function loadSettings(extensionPath) {
         const schema = src.lookup(SCHEMA_ID, true);
         if (!schema) {
             log(`llama-swap-indicator: schema ${SCHEMA_ID} not found in ${dir}; `
-                + 'falling back to the file store');
+                + 'settings unavailable');
             return null;
         }
         _settings = Gio.Settings.new_full(schema, null, null);
     } catch (e) {
         logError(e, 'llama-swap-indicator: GSettings init failed; '
-            + 'falling back to the file store');
+            + 'settings unavailable');
         _settings = null;
     }
     return _settings;
@@ -172,60 +170,23 @@ function readSettingsConfig(extensionPath) {
     };
 }
 
-// ---- legacy file store ---------------------------------------------------
-
-function readConfigFile() {
-    let stored = {};
-    try {
-        const [ok, bytes] = GLib.file_get_contents(CFG_FILE);
-        if (ok)
-            stored = JSON.parse(new TextDecoder().decode(bytes)) || {};
-    } catch (e) {
-        stored = {};
-    }
-    let servers = Array.isArray(stored.servers) ? stored.servers : null;
-    if (!servers) {
-        const legacyUrl = str(stored.serverUrl, '');
-        servers = legacyUrl ? [legacyEntry(legacyUrl)] : [];
-        if (legacyUrl)
-            stored.servers = servers;
-    }
-    return {
-        servers: servers.map(normalizeEntry),
-        pollSeconds: typeof stored.pollSeconds === 'number'
-            ? stored.pollSeconds : DEFAULTS.pollSeconds,
-        keyGeneration: typeof stored.keyGeneration === 'number'
-            ? stored.keyGeneration : 0,
-    };
-}
-
-function writeConfigFile(next) {
-    try {
-        GLib.mkdir_with_parents(CFG_DIR, 0o755);
-        const out = {
-            servers: next.servers,
-            pollSeconds: next.pollSeconds,
-            keyGeneration: next.keyGeneration,
-        };
-        GLib.file_set_contents(CFG_FILE, JSON.stringify(out, null, 2) + '\n', -1);
-    } catch (e) {
-        logError(e, 'llama-swap-indicator config write');
-    }
-}
-
 // ---- public API ----------------------------------------------------------
 
-// Read the full config. extensionPath is required so the bundled schema can be
-// located; when omitted (or when GSettings is unavailable) the legacy file
-// store is used. Returns { servers, pollSeconds, keyGeneration }; server
-// entries are normalised (see normalizeEntry).
+// Read the full config. Without a readable schema, return empty defaults;
+// settings cannot be persisted until the installation is repaired.
 export function readConfig(extensionPath) {
     if (extensionPath) {
-        const cfg = readSettingsConfig(extensionPath);
-        if (cfg)
-            return cfg;
+        try {
+            const cfg = readSettingsConfig(extensionPath);
+            if (cfg)
+                return cfg;
+        } catch (e) {
+            logError(e, 'llama-swap-indicator: config read failed; '
+                + 'settings unavailable');
+            _settings = null;
+        }
     }
-    return readConfigFile();
+    return safeDefaults();
 }
 
 // Write a patch of fields. `servers` replaces the whole list (entries are
@@ -249,15 +210,7 @@ export function writeConfig(extensionPath, patch) {
             return readConfig(extensionPath);
         }
     }
-    const next = readConfigFile();
-    if ('servers' in patch)
-        next.servers = patch.servers.map(normalizeEntry);
-    if ('pollSeconds' in patch)
-        next.pollSeconds = patch.pollSeconds;
-    if ('keyGeneration' in patch)
-        next.keyGeneration = patch.keyGeneration;
-    writeConfigFile(next);
-    return next;
+    return safeDefaults();
 }
 
 // Bump the API key change counter. The Secret Service gives the shell no
@@ -272,13 +225,10 @@ export function bumpKeyGeneration(extensionPath) {
                 s.set_int('key-generation', s.get_int('key-generation') + 1);
                 return;
             } catch (e) {
-                // read-only dconf: fall through to the file store
+                logError(e, 'llama-swap-indicator: key-generation write failed');
             }
         }
     }
-    const next = readConfigFile();
-    next.keyGeneration = (next.keyGeneration || 0) + 1;
-    writeConfigFile(next);
 }
 
 // Subscribe to config changes. cb receives the new config and the GSettings
