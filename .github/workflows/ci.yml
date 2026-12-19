@@ -74,7 +74,18 @@ jobs:
           name: llama-swap-indicator
           path: dist
 
-      - name: Create the release
+      - name: Create or update the release
+        # gh resolves the repo from the git remote of the cwd, and this job
+        # has no checkout; pass --repo explicitly. The release may already
+        # exist when it was created in the UI for the tag: upload the asset
+        # then, create only when missing.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/llama-swap-indicator.zip --generate-notes
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/llama-swap-indicator.zip \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/llama-swap-indicator.zip \
+              --repo "$GITHUB_REPOSITORY" --generate-notes
+          fi
