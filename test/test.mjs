@@ -1,17 +1,16 @@
 // Test harness for the llama-swap indicator's config, keyring, and sharing
-// modules, against the live GSettings/dconf backend and the live Secret
-// Service.
+// modules, against real GSettings/dconf and Secret Service backends in an
+// isolated HOME, runtime directory and D-Bus session.
 //
-// Run with:  timeout 120 gjs -m test/test.mjs
+// Run with:  tools/run-backend-test.sh
 //
 // The timeout wrapper is the hard watchdog: this gjs build exposes no way to
 // force-exit from inside, so an external SIGTERM is the only guaranteed way
 // out of a hung D-Bus call.
 //
-// Non-destructive to real data: the keyring tests only touch dedicated
-// 'test-harness-*' map keys in the single JSON-map item (every write is a
-// read-modify-write, so real keys are preserved) and remove them at the end;
-// the config tests snapshot the live config and restore it afterwards.
+// The tests use dedicated 'test-harness-*' map keys, and snapshot and restore
+// settings within the sandbox. Never run this file directly in your desktop
+// session: use the wrapper so it cannot touch live config or keys.
 //
 // It does NOT load extension.js or prefs.js, which need the GNOME Shell
 // runtime; the prefs dialog is covered headlessly by prefs-headless.mjs.

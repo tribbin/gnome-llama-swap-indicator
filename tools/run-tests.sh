@@ -8,10 +8,14 @@ cd "$(dirname "$0")/.."
 # clean exit; clean it up here too so a crashed run cannot leave it behind.
 trap 'rm -f test/prefs-under-test.mjs' EXIT
 status=0
-for t in test/pollstate.mjs test/streamstate.mjs test/test.mjs test/prefs-headless.mjs; do
+for t in test/pollstate.mjs test/streamstate.mjs test/prefs-headless.mjs; do
     echo "== $t =="
     if ! timeout 120 gjs -m "$t"; then
         status=1
     fi
 done
+echo '== test/test.mjs (isolated backends) =='
+if ! timeout 135 tools/run-backend-test.sh; then
+    status=1
+fi
 exit "$status"
