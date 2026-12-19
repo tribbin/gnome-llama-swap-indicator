@@ -1,0 +1,258 @@
+// Shell-side server-sent-events connection for one llama-swap server.
+//
+// The design is "the stream is a change detector, the poll is the truth":
+// this module owns one SSE connection to <server>/api/events and turns push
+// events into callbacks; extension.js decides what to re-poll. No rendering
+// or derivation here (streamstate.js for the wire format, pollstate.js for
+// the state machine).
+//
+// Lifecycle: the key is re-read on every (re)connect via opts.getKey; any
+// close schedules a reconnect with the streamstate.js backoff (the server's
+// initial snapshot resyncs everything, so a reconnect is also a full
+// refresh); a 404 reports opts.onUnsupported once and stops retrying
+// (older llama-swap has no /api/events; interval polling remains).
+//
+// Two traps:
+// - The stream session must have no timeout: the connection is meant to stay
+//   open, and the poll session's 2 s timeout would cut it.
+// - This GJS build's TextDecoder rejects the `stream` option, so a chunk
+//   boundary inside a multi-byte character would garble it. The read loop
+//   therefore buffers raw bytes and decodes only complete SSE blocks (a
+//   block ends at a blank line; a UTF-8 continuation byte can never be 0x0A,
+//   so a block boundary can never fall inside a multi-byte character).
+//
+// gi://Soup here is libsoup 2.4: send_async takes
+// (msg, io_priority, cancellable, callback).
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Soup from 'gi://Soup';
+import { splitSse, parseEnvelope, backoffMs } from './streamstate.js';
+
+// Append b to a, returning a new buffer. get_data() yields a Uint8Array on
+// this build; the guard keeps a plain ArrayBuffer working too.
+function appendBytes(a, b) {
+    const chunk = (b instanceof Uint8Array) ? b : new Uint8Array(b);
+    const out = new Uint8Array(a.length + chunk.length);
+    out.set(a, 0);
+    out.set(chunk, a.length);
+    return out;
+}
+
+export class EventStream {
+    // url: the server base URL (trailing slashes trimmed here). opts:
+    //   getKey(cb)          cb(key) with the API key string or null
+    //   addTimeout(sec, cb) manager timer helper, seconds
+    //   onEvent(type, data) one parsed event
+    //   onOpen()            the stream is open (initial snapshot follows)
+    //   onClose(err)        the stream closed or failed to open (err or null)
+    //   onUnsupported()     the server has no /api/events (404); stop retrying
+    constructor(url, opts) {
+        this._url = (url || '').replace(/\/+$/, '') + '/api/events';
+        this._opts = opts || {};
+        this._session = null;
+        this._cancellable = null;
+        this._reconnectId = null;
+        this._retries = 0;
+        this._stopped = false;
+        this._unsupported = false;
+        this._buf = new Uint8Array(0);
+        this._decoder = new TextDecoder();
+        this._healthy = false;
+    }
+
+    // Whether the connection is open right now. extension.js uses this to
+    // decide between the slow backstop poll and the configured interval.
+    get healthy() {
+        return this._healthy;
+    }
+
+    // Whether the server answered 404: no stream exists, stop trying.
+    get unsupported() {
+        return this._unsupported;
+    }
+
+    start() {
+        this._stopped = false;
+        this._connect();
+    }
+
+    // Idempotent. Cancels the read, aborts the session, drops the reconnect
+    // timer. Safe to call from stop() and destroy().
+    stop() {
+        this._stopped = true;
+        this._healthy = false;
+        if (this._reconnectId) {
+            GLib.source_remove(this._reconnectId);
+            this._reconnectId = null;
+        }
+        if (this._cancellable)
+            this._cancellable.cancel();
+        if (this._session) {
+            this._session.abort();
+            this._session = null;
+        }
+    }
+
+    _connect() {
+        if (this._stopped || this._unsupported)
+            return;
+        // A fresh session and decoder per attempt: the previous one is dead
+        // or aborted, and the buffer must not carry a partial frame across.
+        if (this._session) {
+            this._session.abort();
+            this._session = null;
+        }
+        this._buf = new Uint8Array(0);
+        const getKey = this._opts.getKey;
+        if (!getKey)
+            return;
+        getKey(key => {
+            if (this._stopped || this._unsupported)
+                return;
+            const session = this._session = new Soup.Session();
+            // No timeout on a stream session: the connection is meant to stay
+            // open indefinitely (see the header note).
+            session.timeout = 0;
+            const msg = Soup.Message.new('GET', this._url);
+            if (!msg) {
+                // Unparseable URL: the poll loop reports bad-url; nothing to
+                // stream. Stop rather than spin.
+                this._unsupported = true;
+                this._reportUnsupported();
+                return;
+            }
+            if (key)
+                msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+            this._cancellable = new Gio.Cancellable();
+            session.send_async(msg, GLib.PRIORITY_DEFAULT, this._cancellable,
+                (src, result) => {
+                    if (this._stopped)
+                        return;
+                    let stream = null;
+                    try {
+                        stream = src.send_finish(result);
+                    } catch (e) {
+                        this._failedConnect(e);
+                        return;
+                    }
+                    const status = msg.get_status();
+                    if (status === 404) {
+                        // Older llama-swap without the events endpoint.
+                        this._unsupported = true;
+                        this._dropSession();
+                        this._reportUnsupported();
+                        return;
+                    }
+                    if (status !== 200) {
+                        // 401/403 (key revoked or rotated) or anything else:
+                        // treat as a failed connect; the poll loop owns the
+                        // auth row, and the reconnect re-reads the key.
+                        this._failedConnect(new Error('HTTP ' + status));
+                        return;
+                    }
+                    this._healthy = true;
+                    this._retries = 0;
+                    if (this._opts.onOpen)
+                        this._opts.onOpen();
+                    this._read(stream);
+                });
+        });
+    }
+
+    _dropSession() {
+        if (this._session) {
+            this._session.abort();
+            this._session = null;
+        }
+    }
+
+    _failedConnect(err) {
+        this._healthy = false;
+        this._dropSession();
+        if (this._opts.onClose)
+            this._opts.onClose(err);
+        this._scheduleReconnect();
+    }
+
+    // Read loop: accumulate decoded text, split complete SSE frames out of
+    // it, dispatch each envelope. Any error or EOF ends the stream and
+    // schedules a reconnect.
+    _read(stream) {
+        if (this._stopped)
+            return;
+        stream.read_bytes_async(16384, GLib.PRIORITY_DEFAULT, this._cancellable,
+            (st, result) => {
+                if (this._stopped)
+                    return;
+                let data;
+                try {
+                    data = st.read_bytes_finish(result).get_data();
+                } catch (e) {
+                    this._closed(e);
+                    return;
+                }
+                if (!data || data.length === 0) {
+                    this._closed(null);
+                    return;
+                }
+                this._buf = appendBytes(this._buf, data);
+                // Decode and dispatch only complete blocks; the partial tail
+                // waits in the byte buffer for the next read.
+                const end = this._findBlockEnd(this._buf);
+                if (end !== -1) {
+                    const complete = this._buf.subarray(0, end);
+                    this._buf = this._buf.subarray(end);
+                    const split = splitSse(this._decoder.decode(complete), '');
+                    for (const message of split.messages) {
+                        const env = parseEnvelope(message);
+                        if (env && this._opts.onEvent)
+                            this._opts.onEvent(env.type, env.data);
+                    }
+                }
+                this._read(stream);
+            });
+    }
+
+    // The end offset of the last complete SSE block in buf (just past its
+    // closing blank line), or -1 when the buffer holds no complete block.
+    // Accepts LF LF and CRLF CRLF separators; llama-swap writes the former.
+    _findBlockEnd(buf) {
+        for (let i = buf.length - 1; i >= 1; i--) {
+            if (buf[i] === 0x0A && buf[i - 1] === 0x0A)
+                return i + 1;
+        }
+        for (let i = buf.length - 1; i >= 3; i--) {
+            if (buf[i] === 0x0A && buf[i - 1] === 0x0D
+                    && buf[i - 2] === 0x0A && buf[i - 3] === 0x0D)
+                return i + 1;
+        }
+        return -1;
+    }
+
+    _closed(err) {
+        if (this._stopped)
+            return;
+        this._healthy = false;
+        this._dropSession();
+        if (this._opts.onClose)
+            this._opts.onClose(err);
+        this._scheduleReconnect();
+    }
+
+    _scheduleReconnect() {
+        if (this._stopped || this._unsupported || this._reconnectId)
+            return;
+        const delay = backoffMs(this._retries);
+        this._retries++;
+        this._reconnectId = this._opts.addTimeout(delay / 1000, () => {
+            this._reconnectId = null;
+            this._connect();
+            return false;
+        });
+    }
+
+    _reportUnsupported() {
+        if (this._opts.onUnsupported)
+            this._opts.onUnsupported();
+    }
+}

@@ -1,0 +1,1105 @@
+// Panel indicator for llama-swap servers: one panel icon and one menu per
+// enabled server, in the prefs order. Nothing system-specific is baked in:
+// the server list, per-server API key (Secret Service), and sharing commands
+// all come from the prefs.
+//
+// Poll-state derivation is pure (js/pollstate.js, harness-tested); the
+// per-model log stream only adds transient prefill/rate text. Busy state
+// and last activity come from backend metrics via the proxy's
+// /upstream route (any client with a valid key), falling back to the direct
+// backend port. HTTP is libsoup: in-process and event-driven; only the
+// sharing commands are subprocesses.
+
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import Soup from 'gi://Soup';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { readConfig, onChange, displayName, urlParses,
+         dispose as disposeConfig } from './js/config.js';
+import { getKey, invalidate } from './js/keyring.js';
+import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
+         shareStatusAsync, shareRun } from './js/sharing.js';
+import { runningInfo, metricsInfo, nextStatus, statusRows, touch } from './js/pollstate.js';
+import { modelStatusInfo, inflightUpdate } from './js/streamstate.js';
+import { EventStream } from './js/stream.js';
+import { LogStream } from './js/logstream.js';
+import { logState } from './js/logstate.js';
+
+const NAME = 'llama-swap-indicator';
+
+// The separator class name varies across shell versions; null when absent.
+function makeSeparator() {
+    const sep = PopupMenu.PopupSeparatorMenuItem ||
+                PopupMenu.PopupMenuSeparatorMenuItem ||
+                PopupMenu.PopupMenuSeparator ||
+                PopupMenu.SeparatorMenuItem;
+    return sep ? new sep() : null;
+}
+
+// PopupMenuBase closes the menu in an AFTER handler on a menu item's
+// 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
+// should remain visible in the open menu; normal rows keep their usual close.
+function connectStayOpen(item, activate) {
+    return item.connect('activate', () => {
+        item.stop_emission_by_name('activate');
+        activate();
+    });
+}
+
+// A panel button with an icon, using whichever constructor this shell exposes.
+function makeButton(label) {
+    let button;
+    if (typeof PanelMenu.Button.create === 'function')
+        button = PanelMenu.Button.create('image-missing', label, true);
+    else
+        // Center the dropdown on the orb. Shell's BoxPointer clamps it to
+        // the source monitor's work area when centering would cross an edge.
+        button = new PanelMenu.Button(0.5, label, false);
+    let icon = null;
+    for (const child of button.get_children()) {
+        if (child instanceof St.Icon) {
+            icon = child;
+            break;
+        }
+    }
+    if (!icon) {
+        icon = new St.Icon({ icon_size: 16 });
+        button.add_child(icon);
+    }
+    icon.set_icon_size(16);
+    return { button, icon };
+}
+
+// ---- one server ----------------------------------------------------------
+
+class ServerIndicator {
+    constructor(mgr, entry) {
+        this._mgr = mgr;
+        this._entry = entry;
+        this._serverUrl = (entry.url || '').replace(/\/+$/, '');
+        this.statusKey = `${NAME}:${entry.id}`;
+        this._timeoutId = null;
+        this._polling = false;
+        this._failStreak = 0;
+        // The event stream is a change detector: push events trigger an
+        // immediate poll, and only the poll chain writes the status.
+        // _pollDirty re-runs the chain at once for an event landing mid-poll.
+        this._stream = null;
+        this._streamDisabled = false;
+        this._lastStreamKey = '';
+        this._inflightIds = new Set();
+        this._pollDirty = false;
+        this._repaintId = null;
+        this._logStream = null;
+        this._logModel = null;
+        // Per-slot live signals (parallel sessions are parallel slots):
+        // slot id -> { model, phase, progress, rate, at }. Cleared on model
+        // change and when the server goes idle.
+        this._liveSlots = new Map();
+        // The menu rows for parallel sessions, managed by _syncSessionRows.
+        this._sessionItems = [];
+        // the last derived status (pollstate.js): prev for the next poll's
+        // activity transitions, and the source for the unload model
+        this._status = null;
+        this._icons = {};
+        // Sharing control: the plan decides which rows exist, the
+        // state is the last status read, and the two timers are the slow 30 s
+        // refresh plus the ~2 s post-click refresh.
+        this._sharePlan = sharePlan(entry);
+        this._shareState = null;
+        this._sharePending = false;
+        this._shareRow = null;
+        this._shareId = null;
+        this._shareStopRow = null;
+        this._shareStopId = null;
+        this._shareStartRow = null;
+        this._shareStartId = null;
+        this._shareTimerId = null;
+        this._shareRefreshId = null;
+        this._shareSwitchTimeoutId = null;
+        this._shareTargetState = null;
+        this._sep1 = null;
+        this._sep2 = null;
+        this._unloadId = null;
+        this._openId = null;
+        this._settingsId = null;
+        this._stopped = false;
+        this._unloadPending = false;
+        this._sig = null;
+        this._logHeader = null;
+        // one session for this server's polling; the short 2 s timeout
+        // keeps a dead server from stalling the chain and backs it off quickly
+        this._session = new Soup.Session();
+        this._session.timeout = 2;
+        this._build();
+    }
+
+    // The panel button, for the manager's addToStatusArea. A getter keeps
+    // the field private while giving the manager a public name.
+    get button() {
+        return this._button;
+    }
+
+    _build() {
+        const label = displayName(this._entry);
+        const { button, icon } = makeButton(label);
+        this._button = button;
+        this._icon = icon;
+
+        const menu = button.menu;
+        this._menu = menu;
+
+        this._readOnly = { activate: false, can_focus: false, hover: false };
+        this._dataRowStyle = 'padding-top: 2px; padding-bottom: 2px;';
+        this._nameItem = this._makeDataRow(label);
+        // Bold on the label, not the item: font-weight on the item would
+        // only inherit, and the theme's own rule on the label would beat it.
+        this._nameItem.label.style = 'font-weight: bold;';
+        this._statusItem = this._makeDataRow('');
+
+        menu.addMenuItem(this._nameItem);
+        menu.addMenuItem(this._statusItem);
+
+        this._sep1 = makeSeparator();
+        if (this._sep1)
+            menu.addMenuItem(this._sep1);
+
+        // Sharing rows: a toggle row when the entry carries a status command
+        // plus stop and start, otherwise up to two action rows.
+        if (this._sharePlan.kind === 'toggle') {
+            this._shareRow = new PopupMenu.PopupMenuItem(shareRowText(null));
+            this._shareRow.sensitive = false;
+            this._shareId = connectStayOpen(this._shareRow,
+                () => this._shareToggled());
+            menu.addMenuItem(this._shareRow);
+        } else if (this._sharePlan.kind === 'actions') {
+            if (this._sharePlan.stop) {
+                this._shareStopRow = new PopupMenu.PopupMenuItem('Block sharing');
+                this._shareStopId = connectStayOpen(this._shareStopRow,
+                    () => this._shareRun('stop'));
+                menu.addMenuItem(this._shareStopRow);
+            }
+            if (this._sharePlan.start) {
+                this._shareStartRow = new PopupMenu.PopupMenuItem('Allow sharing');
+                this._shareStartId = connectStayOpen(this._shareStartRow,
+                    () => this._shareRun('start'));
+                menu.addMenuItem(this._shareStartRow);
+            }
+        }
+
+        this._unload = new PopupMenu.PopupMenuItem('Unload model');
+        this._unload.sensitive = false;
+        this._unloadId = connectStayOpen(this._unload,
+            () => this._unloadClicked());
+        menu.addMenuItem(this._unload);
+
+        this._open = new PopupMenu.PopupMenuItem('Open Web UI');
+        this._openId = this._open.connect('activate', () =>
+            this._mgr.spawn('xdg-open', [this._serverUrl + '/ui']));
+        menu.addMenuItem(this._open);
+
+        this._sep2 = makeSeparator();
+        if (this._sep2)
+            menu.addMenuItem(this._sep2);
+
+        // "Add server…" is deliberately not here: "Settings" already opens
+        // the prefs, which is the short path to that. The
+        // no-servers configure menu still offers both.
+        this._settings = new PopupMenu.PopupMenuItem('Settings');
+        this._settingsId = this._settings.connect('activate',
+            () => this._mgr.openPrefs());
+        menu.addMenuItem(this._settings);
+
+        // default icon so the panel button is never blank before the first
+        // poll completes
+        this._iconFor('idle');
+    }
+
+    start() {
+        // kick off the first poll; every fetch it makes is async, so the
+        // shell keeps drawing while the rows fill in
+        this._poll();
+        // The sharing status has its own timers: the initial fill
+        // plus a slow per-server 30 s read. It does not ride on the poll
+        // loop, so a server that is down still shows its sharing state.
+        if (this._sharePlan.kind === 'toggle') {
+            this._refreshShare();
+            this._shareTimerId = this._mgr.addTimeout(30, () => {
+                this._refreshShare();
+                return true;
+            });
+        }
+        // Repaint timer: ages the "last activity" text between polls without
+        // a network round trip. Needed because the stream backstop poll can
+        // be a minute wide while the rows still age every minute.
+        this._repaintId = this._mgr.addTimeout(15, () => {
+            this._repaint();
+            return true;
+        });
+        // The event stream: one SSE connection per server. While it
+        // is connected the poll interval becomes a slow backstop (see _poll);
+        // without it the polling behaves exactly as before.
+        if (this._serverUrl && urlParses(this._serverUrl))
+            this._startStream();
+    }
+
+    stop() {
+        this._stopped = true;
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._timeoutId = null;
+        if (this._shareTimerId) {
+            GLib.source_remove(this._shareTimerId);
+            this._shareTimerId = null;
+        }
+        if (this._shareRefreshId) {
+            GLib.source_remove(this._shareRefreshId);
+            this._shareRefreshId = null;
+        }
+        if (this._shareSwitchTimeoutId) {
+            GLib.source_remove(this._shareSwitchTimeoutId);
+            this._shareSwitchTimeoutId = null;
+        }
+        if (this._repaintId) {
+            GLib.source_remove(this._repaintId);
+            this._repaintId = null;
+        }
+        if (this._stream) {
+            this._stream.stop();
+            this._stream = null;
+        }
+        this._stopLog();
+    }
+
+    // Undo everything the constructor did: stop timers, abort this server's
+    // HTTP, disconnect handlers, destroy widgets, remove the panel entry.
+    // Explicit per-field calls, no loops.
+    destroy() {
+        this.stop();
+        if (this._session) {
+            this._session.abort();
+            this._session = null;
+        }
+        if (this._shareRow && this._shareId) {
+            this._shareRow.disconnect(this._shareId);
+            this._shareRow.destroy();
+        }
+        this._shareRow = null;
+        this._shareId = null;
+        if (this._shareStopRow && this._shareStopId) {
+            this._shareStopRow.disconnect(this._shareStopId);
+            this._shareStopRow.destroy();
+        }
+        this._shareStopRow = null;
+        this._shareStopId = null;
+        if (this._shareStartRow && this._shareStartId) {
+            this._shareStartRow.disconnect(this._shareStartId);
+            this._shareStartRow.destroy();
+        }
+        this._shareStartRow = null;
+        this._shareStartId = null;
+        if (this._unload && this._unloadId) {
+            this._unload.disconnect(this._unloadId);
+            this._unload.destroy();
+        }
+        this._unload = null;
+        this._unloadId = null;
+        if (this._open && this._openId) {
+            this._open.disconnect(this._openId);
+            this._open.destroy();
+        }
+        this._open = null;
+        this._openId = null;
+        if (this._settings && this._settingsId) {
+            this._settings.disconnect(this._settingsId);
+            this._settings.destroy();
+        }
+        this._settings = null;
+        this._settingsId = null;
+        if (this._statusItem) {
+            this._statusItem.destroy();
+            this._statusItem = null;
+        }
+        if (this._nameItem) {
+            this._nameItem.destroy();
+            this._nameItem = null;
+        }
+        if (this._sep1) {
+            this._sep1.destroy();
+            this._sep1 = null;
+        }
+        if (this._sep2) {
+            this._sep2.destroy();
+            this._sep2 = null;
+        }
+        if (this._icon) {
+            this._icon.destroy();
+            this._icon = null;
+        }
+        if (this._button) {
+            const area = Main.panel.statusArea;
+            if (area && area[this.statusKey] === this._button)
+                delete area[this.statusKey];
+            this._button.destroy();
+            this._button = null;
+        }
+        this._icons = {};
+        this._menu = null;
+        this._status = null;
+        this._shareState = null;
+        this._sharePlan = null;
+        this._shareTargetState = null;
+    }
+
+    // One-shot poll timer; _poll re-arms its successor when it completes, so
+    // at most one timer is pending and a slow server cannot stack chains.
+    // Returning false keeps a repeating source from surviving an unload click.
+    _schedule(delay) {
+        if (this._timeoutId)
+            GLib.source_remove(this._timeoutId);
+        this._timeoutId = this._mgr.addTimeout(delay || 5, () => {
+            this._timeoutId = null;
+            this._poll();
+            return false;
+        });
+    }
+
+    // ---- plumbing --------------------------------------------------------
+
+    // libsoup send_and_read_async: in-process and event-driven. Network
+    // errors throw and surface as err; HTTP statuses (401/403 included) come
+    // back via msg.get_status(). key is the API key string, or null.
+    _httpGet(url, key, cb) {
+        const msg = Soup.Message.new('GET', url);
+        if (!msg) {
+            // Unparseable URL: report it through the same error path as a
+            // network failure instead of dereferencing null below.
+            cb(new Error('invalid URL: ' + url), null, 0);
+            return;
+        }
+        if (key)
+            msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+        this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
+            (src, result) => {
+                let err = null;
+                let body = null;
+                try {
+                    const bytes = this._session.send_and_read_finish(result);
+                    body = bytes ? new TextDecoder().decode(bytes.get_data())
+                                 : '';
+                } catch (e) {
+                    err = e;
+                }
+                cb(err, body, msg.get_status());
+            });
+    }
+
+    _unloadClicked() {
+        // Unload only makes sense against a ready model; the status object
+        // is the single source for that (a separate cached model name would
+        // survive non-ready polls and go stale).
+        const status = this._status;
+        if (!status || status.kind !== 'ready' || !status.model ||
+                this._unloadPending)
+            return;
+        const msg = Soup.Message.new('POST',
+            `${this._serverUrl}/api/models/unload/` +
+            encodeURIComponent(status.model));
+        if (!msg) {
+            // unparseable server url; nothing sane to send
+            return;
+        }
+        this._unloadPending = true;
+        // Give the async keyring read a longer window (5 s) than the 2 s
+        // poll timeout; the re-entry guard above blocks a racing second click.
+        getKey(this._entry.keySlot, key => {
+            if (this._stopped) {
+                this._unloadPending = false;
+                return;
+            }
+            if (key)
+                msg.get_request_headers()
+                    .append('Authorization', 'Bearer ' + key);
+            const prev = this._session.timeout;
+            this._session.timeout = 5;
+            this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
+                (src, result) => {
+                    this._unloadPending = false;
+                    // stop() can drop the session before this lands; only
+                    // touch it while one is around
+                    if (this._session) {
+                        this._session.timeout = prev;
+                        try {
+                            this._session.send_and_read_finish(result);
+                        } catch (e) {
+                            logError(e, 'llama-swap-indicator unload');
+                        }
+                    }
+                    if (!this._stopped)
+                        this._schedule(1);
+                });
+        });
+    }
+
+    // ---- sharing control -------------------------------------------------
+
+    // Keep the label and sensitivity in sync, including while a toggle is
+    // waiting for its target state to appear.
+    _paintShareRow() {
+        if (!this._shareRow)
+            return;
+        this._shareRow.label.set_text(this._shareTargetState === null
+            ? shareRowText(this._shareState)
+            : this._shareTargetState === 'on'
+                ? 'Sharing: allowing...'
+                : 'Sharing: blocking...');
+        this._shareRow.sensitive = this._shareTargetState === null
+            && shareToggleAvailable(this._sharePlan, this._shareState);
+    }
+
+    _scheduleShareRefresh() {
+        if (this._shareRefreshId)
+            GLib.source_remove(this._shareRefreshId);
+        this._shareRefreshId = this._mgr.addTimeout(2, () => {
+            this._shareRefreshId = null;
+            this._refreshShare();
+            return false;
+        });
+    }
+
+    // The pending guard keeps the initial fill, the 30 s timer, and the
+    // post-click refresh from overlapping subprocess reads.
+    _refreshShare() {
+        if (this._stopped || this._sharePending ||
+                this._sharePlan.kind !== 'toggle')
+            return;
+        this._sharePending = true;
+        shareStatusAsync(this._entry, r => {
+            this._sharePending = false;
+            if (this._stopped)
+                return;
+            const state = r ? r.state : null;
+            this._shareState = state;
+            if (this._shareTargetState !== null) {
+                if (state === this._shareTargetState) {
+                    this._shareTargetState = null;
+                    if (this._shareSwitchTimeoutId) {
+                        GLib.source_remove(this._shareSwitchTimeoutId);
+                        this._shareSwitchTimeoutId = null;
+                    }
+                    if (this._shareRefreshId) {
+                        GLib.source_remove(this._shareRefreshId);
+                        this._shareRefreshId = null;
+                    }
+                } else if (!this._shareRefreshId) {
+                    // The command has not taken effect yet. Keep the row
+                    // disabled and try again, rather than allowing a second
+                    // click to launch the same command twice.
+                    this._scheduleShareRefresh();
+                }
+            }
+            this._paintShareRow();
+        });
+    }
+
+    // Keep the toggle insensitive until the status command confirms the new
+    // state, or for at most 20 s if the command fails or status stays stale.
+    _shareToggled() {
+        if (this._shareTargetState !== null)
+            return;
+        const action = shareClickAction(this._shareState);
+        if (!action || !this._shareRun(action))
+            return;
+        this._shareTargetState = action === 'stop' ? 'off' : 'on';
+        this._paintShareRow();
+        this._scheduleShareRefresh();
+        this._shareSwitchTimeoutId = this._mgr.addTimeout(20, () => {
+            this._shareSwitchTimeoutId = null;
+            this._shareTargetState = null;
+            if (this._shareRefreshId) {
+                GLib.source_remove(this._shareRefreshId);
+                this._shareRefreshId = null;
+            }
+            if (!this._stopped)
+                this._paintShareRow();
+            return false;
+        });
+    }
+
+    // Run the entry's stop or start command through the manager's spawn.
+    // shareRun parses the command line (expanding a leading ~) and reports
+    // whether anything was actually run.
+    _shareRun(which) {
+        return shareRun(this._entry, which,
+            (cmd, args) => this._mgr.spawn(cmd, args));
+    }
+
+    // ---- polling ---------------------------------------------------------
+
+    // One-shot chained polling: every terminal path re-arms the next poll via
+    // done(), so at most one chain is in flight. Busy models poll every 3 s
+    // (metrics fallback); a healthy event stream leaves a 60 s backstop.
+    _poll() {
+        if (this._stopped || this._polling)
+            return;
+        this._polling = true;
+        // With the stream connected the interval is only a backstop; without
+        // it the configured interval plus the failStreak backoff apply.
+        const done = () => {
+            this._polling = false;
+            if (this._stopped)
+                return;
+            if (this._pollDirty) {
+                // An event landed mid-poll: refresh again at once instead of
+                // waiting for the interval.
+                this._pollDirty = false;
+                this._poll();
+                return;
+            }
+            const streamOk = Boolean(this._stream) && !this._streamDisabled
+                && this._stream.healthy;
+            const interval = this._status && this._status.busy ? 3
+                : streamOk ? 60
+                : this._failStreak > 0 ? 30 : this._mgr.pollSeconds;
+            this._schedule(interval);
+        };
+        const url = this._serverUrl;
+        if (!url) {
+            this._apply({ kind: 'unconfigured' });
+            done();
+            return;
+        }
+        if (!urlParses(url)) {
+            this._failStreak++;
+            this._apply({ kind: 'bad-url' });
+            done();
+            return;
+        }
+        // The API key comes from the Secret Service for this server's slot,
+        // read async and cached, so a poll does not hit D-Bus every time.
+        getKey(this._entry.keySlot, key => {
+            if (this._stopped)
+                return;
+            this._httpGet(url + '/running', key, (err, body, status) => {
+                if (this._stopped)
+                    return;
+                this._failStreak = err ? this._failStreak + 1 : 0;
+                if (err) {
+                    this._apply({ kind: 'down', url });
+                    done();
+                    return;
+                }
+                if (status === 401 || status === 403) {
+                    // The key may have been replaced in the prefs process
+                    // since this one cached it; drop this slot's cache so the
+                    // next poll re-reads it and recovers without a toggle.
+                    invalidate(this._entry.keySlot);
+                    this._apply({ kind: 'auth' });
+                    done();
+                    return;
+                }
+                // An unparseable body reads as idle, as it always has.
+                let info = runningInfo(body) || { kind: 'idle' };
+                if (info.kind !== 'ready') {
+                    this._apply(info);
+                    done();
+                    return;
+                }
+                // ready: fetch backend metrics through the proxy's /upstream
+                // route (any client with a valid key); fall back to the direct
+                // backend port, which only works on the server box.
+                const metricsUrl = url + '/upstream/' +
+                    info.model.split('/').map(encodeURIComponent).join('/') +
+                    '/metrics';
+                this._httpGet(metricsUrl, key, (err2, text) => {
+                    if (this._stopped)
+                        return;
+                    if (!err2 && typeof text === 'string') {
+                        info.metrics = metricsInfo(text);
+                        this._apply(info);
+                        done();
+                        return;
+                    }
+                    this._httpGet(info.proxy + '/metrics', key, (err3, text3) => {
+                        if (this._stopped)
+                            return;
+                        info.metrics = (!err3 && typeof text3 === 'string')
+                            ? metricsInfo(text3) : null;
+                        this._apply(info);
+                        done();
+                    });
+                });
+            });
+        });
+    }
+
+    // Derive the new status from a poll result and render it. The status
+    // object is the prev for the next poll's transitions and the unload source.
+    _apply(info) {
+        this._status = nextStatus(this._status, info, Date.now() / 1000);
+        if (!this._status.busy)
+            this._liveSlots.clear();
+        this._syncLog();
+        this._render();
+    }
+
+    // Render the current status (rows + icon) without deriving a new one.
+    _render() {
+        if (this._stopped || !this._status)
+            return;
+        const rows = statusRows(this._status, displayName(this._entry),
+            [...this._liveSlots.values()]);
+        this._rows(rows);
+        this._iconFor(rows.icon);
+    }
+
+    // ---- event stream ----------------------------------------------------
+
+    // Open the server's /api/events connection; the key is re-read on every
+    // (re)connect, so a key changed in the prefs is picked up on reconnect.
+    // A 404 (older llama-swap) disables the stream, leaving plain polling.
+    _startStream() {
+        this._stream = new EventStream(this._serverUrl, {
+            getKey: cb => getKey(this._entry.keySlot, cb),
+            addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
+            onEvent: (type, data) => this._onStreamEvent(type, data),
+            // The initial snapshot may already differ from what the last poll
+            // saw; and a close (server restart, network drop, revoked key) is
+            // the fastest down signal there is, so poll at once on both.
+            onOpen: () => this._pollNow(),
+            onClose: () => this._pollNow(),
+            onUnsupported: () => {
+                this._streamDisabled = true;
+                log(`llama-swap-indicator: ${displayName(this._entry)}: `
+                    + 'server has no /api/events; polling only');
+            },
+        });
+        this._stream.start();
+    }
+
+    // The stream is a change detector: observable events trigger an
+    // immediate poll, which remains the only path that writes the status.
+    _onStreamEvent(type, data) {
+        if (this._stopped)
+            return;
+        if (type === 'modelStatus') {
+            const info = modelStatusInfo(data);
+            const sig = info.kind + ':' + (info.model || '');
+            if (sig !== this._lastStreamKey) {
+                this._lastStreamKey = sig;
+                this._pollNow();
+            }
+            return;
+        }
+        if (type === 'activity' || type === 'inflight') {
+            // inflight upserts/removals are request arrivals and completions,
+            // activity fires after each request; either way, re-read metrics.
+            if (type === 'inflight') {
+                const update = inflightUpdate(this._inflightIds, data);
+                this._inflightIds = update.ids;
+                // Live state is per slot and cleared by the log stream, not
+                // by inflight IDs: clearing here would blank the other
+                // parallel sessions' rows until their next log line.
+                if (!data || data.operation === 'snapshot')
+                    return;
+            }
+            this._pollNow();
+        }
+    }
+
+    // An API key changed in the prefs process (the manager dropped the
+    // keyring cache first): poll at once so the new key is picked up without
+    // waiting for the next scheduled poll.
+    keyChanged() {
+        this._stopLog();
+        this._syncLog();
+        this._pollNow();
+    }
+
+    _stopLog() {
+        if (this._logStream)
+            this._logStream.stop();
+        this._logStream = null;
+        this._logModel = null;
+        this._liveSlots.clear();
+    }
+
+    _syncLog() {
+        const model = this._status?.kind === 'ready' ? this._status.model : null;
+        if (model === this._logModel)
+            return;
+        this._stopLog();
+        if (!model)
+            return;
+        this._logModel = model;
+        // ?no-history avoids the endpoint's buffered log replay. A timed
+        // ignore window lost real prefill updates near connection startup.
+        const url = `${this._serverUrl}/logs/stream/` +
+            model.split('/').map(encodeURIComponent).join('/') + '?no-history';
+        this._logStream = new LogStream(url,
+            cb => getKey(this._entry.keySlot, cb),
+            (sec, cb) => this._mgr.addTimeout(sec, cb),
+            line => this._onLogLine(line));
+        this._logStream.start();
+    }
+
+    _onLogLine(line) {
+        if (this._stopped || !this._status || !this._status.busy)
+            return;
+        const signal = logState(line);
+        if (!signal)
+            return;
+        const now = Date.now() / 1000;
+        const key = signal.id;
+        if (signal.end) {
+            this._liveSlots.delete(key);
+        } else if (signal.start) {
+            // The slot took a new task: its progress starts from zero.
+            this._liveSlots.set(key, { model: this._logModel,
+                phase: 'prefill', progress: null, rate: null, at: now });
+        } else {
+            const prev = this._liveSlots.get(key);
+            // Once prefill is complete, another old progress line must not
+            // move this slot backwards.
+            if (signal.phase === 'prefill'
+                && prev && prev.phase === 'generating')
+                return;
+            this._liveSlots.set(key, {
+                model: this._logModel,
+                phase: signal.phase,
+                progress: signal.phase === 'prefill' ? signal.progress : null,
+                rate: signal.phase === 'generating'
+                    ? (signal.rate || (prev && prev.rate) || null) : null,
+                at: now,
+            });
+        }
+        // Working slots emit every few seconds; a slot whose lines stop
+        // (finished during a stream gap, so no release line arrived) drops
+        // out after a window.
+        for (const [id, entry] of [...this._liveSlots]) {
+            if (now - entry.at > 20)
+                this._liveSlots.delete(id);
+        }
+        this._status = touch(this._status, now);
+        this._render();
+    }
+
+    // Poll at once: drop the pending timer. While a chain is in flight the
+    // request is remembered and the chain re-runs when it finishes (see _poll).
+    _pollNow() {
+        if (this._stopped)
+            return;
+        if (this._polling) {
+            this._pollDirty = true;
+            return;
+        }
+        if (this._timeoutId) {
+            GLib.source_remove(this._timeoutId);
+            this._timeoutId = null;
+        }
+        this._poll();
+    }
+
+    // Age the "last activity" text without a network round trip.
+    _repaint() {
+        if (this._stopped || !this._status)
+            return;
+        this._status = touch(this._status, Date.now() / 1000);
+        this._render();
+    }
+
+    _rows(rows) {
+        if (this._stopped)
+            return;
+        // every widget value below is a function of these strings, so an
+        // unchanged signature means nothing to redraw
+        const sig = [rows.nameLine, rows.statusLine,
+            (rows.sessionRows || []).join('|')].join('|');
+        if (sig === this._sig)
+            return;
+        this._sig = sig;
+        this._nameItem.label.set_text(rows.nameLine);
+        this._statusItem.label.set_text(rows.statusLine);
+        this._syncSessionRows(rows.sessionRows);
+        this._unload.sensitive = rows.unloadable;
+        // Tooltip so same-shaped icons stay identifiable. Guarded: this
+        // shell build has no St tooltip API, and set_tooltip_text threw a
+        // TypeError that aborted polls and killed indicators on rebuild.
+        if (typeof this._button.set_tooltip_text === 'function')
+            this._button.set_tooltip_text(
+                `${rows.nameLine} (${rows.statusLine})`);
+        // log(), not console.log: console.log from extensions never reaches
+        // the journal in this shell build. Only the name line is logged (the
+        // status line ages every minute); icon transitions log in _iconFor.
+        if (rows.nameLine !== this._logHeader) {
+            this._logHeader = rows.nameLine;
+            log(`llama-swap-indicator: ${rows.nameLine}`);
+        }
+    }
+
+    // A read-only, full-contrast, centered data row (name, status, and the
+    // parallel-session rows share this look). Two traps:
+    // - activate:false instead of the shell's reactive:false read-only
+    //   pattern: reactive:false makes St add :insensitive, and the theme
+    //   paints insensitive menu items muted.
+    // - Centering needs x_expand on the label and its internal ClutterText
+    //   plus x_align CENTER: the box layout only hands extra width to
+    //   expanding children.
+    _makeDataRow(text) {
+        const item = new PopupMenu.PopupMenuItem(text, this._readOnly);
+        item.track_hover = false;
+        item.style = this._dataRowStyle;
+        item.label.x_expand = true;
+        item.label.clutter_text.x_expand = true;
+        item.label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
+        return item;
+    }
+
+    // One row per parallel session below the status row, which is hidden
+    // while they are shown (its joined text serves the tooltip only).
+    // Positions verified against the gnome-48.7 popupMenu.js source.
+    _syncSessionRows(list) {
+        const want = list || [];
+        while (this._sessionItems.length > want.length)
+            this._sessionItems.pop().destroy();
+        want.forEach((text, i) => {
+            const item = this._sessionItems[i];
+            if (item) {
+                item.label.set_text(text);
+            } else {
+                const fresh = this._makeDataRow(text);
+                this._sessionItems.push(fresh);
+                this._menu.addMenuItem(fresh, 2 + i);
+            }
+        });
+        this._statusItem.actor.visible = want.length === 0;
+    }
+
+    _iconFor(state) {
+        if (this._stopped)
+            return;
+        if (this._iconState === state)
+            return;
+        this._iconState = state;
+        // a real state change (idle, down, loading, ready, busy): worth a
+        // journal line, unlike the per-minute aging text in _rows
+        log(`llama-swap-indicator: ${displayName(this._entry)}: icon ${state}`);
+        const file = GLib.build_filenamev(
+            [this._mgr.path, 'icons', `llama-${state}.svg`]);
+        if (!this._icons[state])
+            this._icons[state] = Gio.FileIcon.new(Gio.File.new_for_path(file));
+        this._icon.set_gicon(this._icons[state]);
+    }
+}
+
+// ---- the extension / manager --------------------------------------------
+
+export default class LlamaSwapIndicator extends Extension {
+    enable() {
+        // Drop all cached keys: the prefs dialog writes them from another
+        // process, and disable/enable does not reset this cache.
+        invalidate();
+        this._indicators = [];
+        this._configureButton = null;
+        this._configureKey = null;
+        this._configureAddId = null;
+        this._configureSetId = null;
+        this._configureAddServer = null;
+        this._configureSettings = null;
+        this._rebuildId = 0;
+        this._keyRefreshId = 0;
+        // read once before subscribing so any lazy migration write does not
+        // bounce back as a config change and trigger a redundant rebuild
+        readConfig(this.path);
+        // A structural edit rebuilds the panel; a key-generation bump only
+        // drops the keyring cache and re-polls (keys are not in dconf;
+        // see config.js bumpKeyGeneration).
+        this._unsubConfig = onChange(this.path, (cfg, key) => {
+            if (key === 'key-generation')
+                this._scheduleKeyRefresh();
+            else
+                this._scheduleRebuild();
+        });
+        this._rebuild();
+    }
+
+    disable() {
+        if (this._unsubConfig) {
+            this._unsubConfig();
+            this._unsubConfig = null;
+        }
+        if (this._rebuildId) {
+            GLib.source_remove(this._rebuildId);
+            this._rebuildId = 0;
+        }
+        if (this._keyRefreshId) {
+            GLib.source_remove(this._keyRefreshId);
+            this._keyRefreshId = 0;
+        }
+        for (const ind of this._indicators)
+            ind.destroy();
+        this._indicators = [];
+        this._destroyConfigureButton();
+        this._clearPanel();
+        // Release the module-level GSettings instance and keyring cache so
+        // the next enable() starts clean.
+        disposeConfig();
+        invalidate();
+    }
+
+    // Debounce rebuilds so a burst of prefs writes (each field change rewrites
+    // the whole servers list) collapses into one panel rebuild.
+    _scheduleRebuild() {
+        if (this._rebuildId)
+            GLib.source_remove(this._rebuildId);
+        this._rebuildId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+            this._rebuildId = 0;
+            this._rebuild();
+            return false;
+        });
+    }
+
+    // An API key changed in the prefs process (the key-generation counter
+    // moved). No rebuild needed: drop the keyring cache and re-poll each
+    // server at once. Debounced like the rebuild.
+    _scheduleKeyRefresh() {
+        if (this._keyRefreshId)
+            GLib.source_remove(this._keyRefreshId);
+        this._keyRefreshId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+            this._keyRefreshId = 0;
+            invalidate();
+            for (const ind of this._indicators)
+                ind.keyChanged();
+            return false;
+        });
+    }
+
+    _rebuild() {
+        const cfg = readConfig(this.path);
+        this.pollSeconds = cfg.pollSeconds || 5;
+
+        for (const ind of this._indicators)
+            ind.destroy();
+        this._indicators = [];
+        this._destroyConfigureButton();
+
+        const enabled = cfg.servers.filter(s => s.enabled);
+        if (enabled.length === 0) {
+            this._buildConfigureButton();
+        } else {
+            enabled.forEach((entry, i) => {
+                // One bad server must not take the rest of the panel down:
+                // log and continue instead of aborting the loop.
+                try {
+                    const ind = new ServerIndicator(this, entry);
+                    this._indicators.push(ind);
+                    Main.panel.addToStatusArea(ind.statusKey, ind.button,
+                        1 + i, 'right');
+                    ind.start();
+                } catch (e) {
+                    logError(e, 'llama-swap-indicator: could not build the '
+                        + `indicator for ${entry.id}`);
+                }
+            });
+        }
+    }
+
+    // The fallback icon shown when no server is enabled: a way back into the
+    // prefs from the panel so the tool always recovers itself.
+    _buildConfigureButton() {
+        const { button, icon } = makeButton('llama-swap');
+        const file = GLib.build_filenamev([this.path, 'icons', 'llama-idle.svg']);
+        icon.set_gicon(Gio.FileIcon.new(Gio.File.new_for_path(file)));
+
+        const menu = button.menu;
+        const addServer = new PopupMenu.PopupMenuItem('Add server\u2026');
+        this._configureAddId = addServer.connect('activate',
+            () => this.openPrefs());
+        menu.addMenuItem(addServer);
+        const settings = new PopupMenu.PopupMenuItem('Settings');
+        this._configureSetId = settings.connect('activate',
+            () => this.openPrefs());
+        menu.addMenuItem(settings);
+
+        this._configureKey = `${NAME}:configure`;
+        Main.panel.addToStatusArea(this._configureKey, button, 1, 'right');
+        this._configureButton = button;
+        this._configureAddServer = addServer;
+        this._configureSettings = settings;
+    }
+
+    _destroyConfigureButton() {
+        if (this._configureAddServer && this._configureAddId) {
+            this._configureAddServer.disconnect(this._configureAddId);
+            this._configureAddServer.destroy();
+        }
+        this._configureAddServer = null;
+        this._configureAddId = null;
+        if (this._configureSettings && this._configureSetId) {
+            this._configureSettings.disconnect(this._configureSetId);
+            this._configureSettings.destroy();
+        }
+        this._configureSettings = null;
+        this._configureSetId = null;
+        if (this._configureButton) {
+            const area = Main.panel.statusArea;
+            if (this._configureKey && area &&
+                    area[this._configureKey] === this._configureButton)
+                delete area[this._configureKey];
+            this._configureButton.destroy();
+            this._configureButton = null;
+            this._configureKey = null;
+        }
+    }
+
+    // Remove any leftover panel entries under this extension's namespace.
+    _clearPanel() {
+        const area = Main.panel.statusArea;
+        if (!area)
+            return;
+        for (const key of Object.keys(area)) {
+            if (key === NAME || key.startsWith(NAME + ':')) {
+                const actor = area[key];
+                delete area[key];
+                if (actor && actor.destroy)
+                    actor.destroy();
+            }
+        }
+    }
+
+    openPrefs() {
+        this.spawn('gnome-extensions', ['prefs', this.uuid]);
+    }
+
+    spawn(cmd, args) {
+        try {
+            const proc = Gio.Subprocess.new([cmd].concat(args),
+                Gio.SubprocessFlags.STDOUT_SILENCE |
+                Gio.SubprocessFlags.STDERR_SILENCE);
+            // communicate_utf8_async argument count differs across GJS
+            // versions: (cancellable, user_data, cb) here
+            try {
+                proc.communicate_utf8_async(null, null, () => {});
+            } catch (e) {
+                proc.communicate_utf8_async(null, () => {});
+            }
+        } catch (e) {
+            logError(e, 'llama-swap-indicator spawn');
+        }
+    }
+
+    // timeout_add_seconds argument count differs across GJS versions:
+    // (priority, interval, cb) here, (interval, cb) on older bindings
+    addTimeout(interval, cb) {
+        try {
+            return GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, cb);
+        } catch (e) {
+            return GLib.timeout_add_seconds(interval, cb);
+        }
+    }
+}
