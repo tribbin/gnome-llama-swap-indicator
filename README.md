@@ -45,4 +45,4 @@ Run the tests with `tools/run-tests.sh`.
 
 ## License
 
-GPL-2.0-or-later. Works on GNOME Shell 46-49.
+GPL-2.0-or-later. Works on GNOME Shell 46-51.
