@@ -18,7 +18,8 @@ import GLib from 'gi://GLib';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration, onChange } from '../extension/js/config.js';
 import { getKey, setKey, clearKey, hasKey, invalidate, cacheFresh,
-         setCacheTtlForTest, CACHE_TTL_MS } from '../extension/js/keyring.js';
+         setCacheTtlForTest, CACHE_TTL_MS, setReadTimeoutForTest,
+         setLookupForTest, READ_TIMEOUT_MS } from '../extension/js/keyring.js';
 import { parseShareState, sharePlan, shareRowText, shareClickAction,
          shareToggleAvailable, shareStatusAsync, shareRun,
          expandArgv } from '../extension/js/sharing.js';
@@ -305,6 +306,63 @@ async function main() {
                 });
                 return false;
             });
+        });
+    });
+
+    // The read timeout: a Secret Service reply that never arrives must not
+    // wedge getKey forever. The lookup hook simulates the hang; the real
+    // Secret Service always answers. Dedicated slots, defaults restored.
+    await asyncOp('getKey gives up when the lookup never answers', (finish) => {
+        setReadTimeoutForTest(60);
+        invalidate('test-harness-hang');
+        setLookupForTest(() => {
+            // never calls back: the read timeout must answer instead
+        });
+        let calls = 0;
+        getKey('test-harness-hang', key => {
+            calls++;
+            check('a hung read answers with no key', key === null);
+            check('the hung read answers exactly once', calls === 1);
+            setLookupForTest(null);
+            setReadTimeoutForTest(READ_TIMEOUT_MS);
+            finish(true);
+        });
+    });
+
+    await asyncOp('a late lookup reply after the give-up is dropped', (finish) => {
+        setReadTimeoutForTest(60);
+        invalidate('test-harness-late');
+        let lateCb = null;
+        setLookupForTest(cb => {
+            lateCb = cb;   // hold the reply until after the give-up
+        });
+        let calls = 0;
+        getKey('test-harness-late', key => {
+            calls++;
+            check('the give-up answers with no key', key === null);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+                if (lateCb)
+                    lateCb({ 'test-harness-late': 'late-key' });
+                return false;
+            });
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
+                setLookupForTest(null);
+                setReadTimeoutForTest(READ_TIMEOUT_MS);
+                check('the late reply produced no second answer', calls === 1,
+                    `calls=${calls}`);
+                finish(true);
+            });
+        });
+    });
+
+    await asyncOp('a fast hook lookup answers normally', (finish) => {
+        invalidate('test-harness-fast');
+        setLookupForTest(cb => cb({ 'test-harness-fast': 'hook-key' }));
+        getKey('test-harness-fast', key => {
+            check('the hook lookup delivers the stored key',
+                key === 'hook-key', `got '${key}'`);
+            setLookupForTest(null);
+            finish(true);
         });
     });
 

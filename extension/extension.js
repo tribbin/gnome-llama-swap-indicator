@@ -24,13 +24,18 @@ import { readConfig, onChange, displayName, urlParses,
 import { getKey, invalidate } from './js/keyring.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
-import { runningInfo, metricsInfo, nextStatus, statusRows, touch } from './js/pollstate.js';
+import { runningInfo, metricsInfo, nextStatus, statusRows, touch,
+         pollIntervalSec } from './js/pollstate.js';
 import { modelStatusInfo, inflightUpdate } from './js/streamstate.js';
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
 import { logState } from './js/logstate.js';
 
 const NAME = 'llama-swap-indicator';
+
+// Event-driven polls are rate-limited; supersession makes dropped triggers
+// harmless, since the next attempt reads the freshest state anyway.
+const TRIGGER_MIN_INTERVAL_SEC = 1;
 
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
 // 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
@@ -58,17 +63,14 @@ class ServerIndicator {
         this._entry = entry;
         this._serverUrl = (entry.url || '').replace(/\/+$/, '');
         this.statusKey = `${NAME}:${entry.id}`;
-        this._timeoutId = null;
-        this._polling = false;
         this._failStreak = 0;
-        // The event stream is a change detector: push events trigger an
-        // immediate poll, and only the poll chain writes the status.
-        // _pollDirty re-runs the chain at once for an event landing mid-poll.
+        // The event stream is a change detector: push events trigger a
+        // rate-limited immediate poll, and only a poll result writes the
+        // status.
         this._stream = null;
         this._streamDisabled = false;
         this._lastStreamKey = '';
         this._inflightIds = new Set();
-        this._pollDirty = false;
         this._repaintId = null;
         this._logStream = null;
         this._logModel = null;
@@ -106,6 +108,12 @@ class ServerIndicator {
         this._stopped = false;
         this._unloadPending = false;
         this._sig = null;
+        // Polling: the generation supersedes older attempts; the heartbeat
+        // keeps the loop alive; the last trigger rate-limits event polls.
+        this._pollGen = 0;
+        this._heartbeatId = null;
+        this._heartbeatInterval = null;
+        this._lastTriggerAt = null;
         // one session for this server's polling; the short 2 s timeout
         // keeps a dead server from stalling the chain and backs it off quickly
         this._session = new Soup.Session();
@@ -195,9 +203,10 @@ class ServerIndicator {
     }
 
     start() {
-        // kick off the first poll; every fetch it makes is async, so the
-        // shell keeps drawing while the rows fill in
-        this._poll();
+        // The heartbeat keeps the loop alive on its own; the first poll is
+        // fired immediately so the rows fill in at once.
+        this._retuneHeartbeat();
+        this._pollOnce();
         // The sharing status has its own timers: the initial fill
         // plus a slow per-server 30 s read. It does not ride on the poll
         // loop, so a server that is down still shows its sharing state.
@@ -216,17 +225,18 @@ class ServerIndicator {
             return true;
         });
         // The event stream: one SSE connection per server. While it
-        // is connected the poll interval becomes a slow backstop (see _poll);
-        // without it the polling behaves exactly as before.
+        // is connected the poll interval becomes a slow backstop (see
+        // _retuneHeartbeat); without it the polling behaves as configured.
         if (this._serverUrl && urlParses(this._serverUrl))
             this._startStream();
     }
 
     stop() {
         this._stopped = true;
-        if (this._timeoutId)
-            GLib.source_remove(this._timeoutId);
-        this._timeoutId = null;
+        if (this._heartbeatId) {
+            GLib.source_remove(this._heartbeatId);
+            this._heartbeatId = null;
+        }
         if (this._shareTimerId) {
             GLib.source_remove(this._shareTimerId);
             this._shareTimerId = null;
@@ -330,19 +340,6 @@ class ServerIndicator {
         this._shareTargetState = null;
     }
 
-    // One-shot poll timer; _poll re-arms its successor when it completes, so
-    // at most one timer is pending and a slow server cannot stack chains.
-    // Returning false keeps a repeating source from surviving an unload click.
-    _schedule(delay) {
-        if (this._timeoutId)
-            GLib.source_remove(this._timeoutId);
-        this._timeoutId = this._mgr.addTimeout(delay || 5, () => {
-            this._timeoutId = null;
-            this._poll();
-            return false;
-        });
-    }
-
     // ---- plumbing --------------------------------------------------------
 
     // libsoup send_and_read_async: in-process and event-driven. Network
@@ -415,7 +412,12 @@ class ServerIndicator {
                         }
                     }
                     if (!this._stopped)
-                        this._schedule(1);
+                        // Re-poll shortly after the unload so the rows
+                        // reflect it.
+                        this._mgr.addTimeout(1, () => {
+                            this._pollOnce();
+                            return false;
+                        });
                 });
         });
     }
@@ -515,57 +517,35 @@ class ServerIndicator {
 
     // ---- polling ---------------------------------------------------------
 
-    // One-shot chained polling: every terminal path re-arms the next poll via
-    // done(), so at most one chain is in flight. Busy models poll every 3 s
-    // (metrics fallback); a healthy event stream leaves a 60 s backstop.
-    _poll() {
-        if (this._stopped || this._polling)
+    // One independent poll attempt, tagged with the current generation: a
+    // newer attempt supersedes an older one, so late callbacks of a
+    // superseded attempt never apply. The loop does not depend on an
+    // attempt completing; the heartbeat keeps firing.
+    _pollOnce() {
+        if (this._stopped)
             return;
-        this._polling = true;
-        // With the stream connected the interval is only a backstop; without
-        // it the configured interval plus the failStreak backoff apply.
-        const done = () => {
-            this._polling = false;
-            if (this._stopped)
-                return;
-            if (this._pollDirty) {
-                // An event landed mid-poll: refresh again at once instead of
-                // waiting for the interval.
-                this._pollDirty = false;
-                this._poll();
-                return;
-            }
-            const streamOk = Boolean(this._stream) && !this._streamDisabled
-                && this._stream.healthy;
-            const interval = this._status && this._status.busy ? 3
-                : streamOk ? 60
-                : this._failStreak > 0 ? 30 : this._mgr.pollSeconds;
-            this._schedule(interval);
-        };
+        const gen = ++this._pollGen;
         const url = this._serverUrl;
         if (!url) {
             this._apply({ kind: 'unconfigured' });
-            done();
             return;
         }
         if (!urlParses(url)) {
             this._failStreak++;
             this._apply({ kind: 'bad-url' });
-            done();
             return;
         }
         // The API key comes from the Secret Service for this server's slot,
         // read async and cached, so a poll does not hit D-Bus every time.
         getKey(this._entry.keySlot, key => {
-            if (this._stopped)
+            if (this._stopped || gen !== this._pollGen)
                 return;
             this._httpGet(url + '/running', key, (err, body, status) => {
-                if (this._stopped)
+                if (this._stopped || gen !== this._pollGen)
                     return;
                 this._failStreak = err ? this._failStreak + 1 : 0;
                 if (err) {
                     this._apply({ kind: 'down', url });
-                    done();
                     return;
                 }
                 if (status === 401 || status === 403) {
@@ -574,14 +554,12 @@ class ServerIndicator {
                     // next poll re-reads it and recovers without a toggle.
                     invalidate(this._entry.keySlot);
                     this._apply({ kind: 'auth' });
-                    done();
                     return;
                 }
                 // An unparseable body reads as idle, as it always has.
                 let info = runningInfo(body) || { kind: 'idle' };
                 if (info.kind !== 'ready') {
                     this._apply(info);
-                    done();
                     return;
                 }
                 // ready: fetch backend metrics through the proxy's /upstream
@@ -591,25 +569,58 @@ class ServerIndicator {
                     info.model.split('/').map(encodeURIComponent).join('/') +
                     '/metrics';
                 this._httpGet(metricsUrl, key, (err2, text) => {
-                    if (this._stopped)
+                    if (this._stopped || gen !== this._pollGen)
                         return;
                     if (!err2 && typeof text === 'string') {
                         info.metrics = metricsInfo(text);
                         this._apply(info);
-                        done();
                         return;
                     }
                     this._httpGet(info.proxy + '/metrics', key, (err3, text3) => {
-                        if (this._stopped)
+                        if (this._stopped || gen !== this._pollGen)
                             return;
                         info.metrics = (!err3 && typeof text3 === 'string')
                             ? metricsInfo(text3) : null;
                         this._apply(info);
-                        done();
                     });
                 });
             });
         });
+    }
+
+    // Re-arm the heartbeat at the interval the state calls for (see
+    // pollIntervalSec). Runs after every applied result and on stream state
+    // changes; poll results never re-arm the timer itself.
+    _retuneHeartbeat() {
+        if (this._stopped)
+            return;
+        const streamOk = Boolean(this._stream) && !this._streamDisabled
+            && this._stream.healthy;
+        const interval = pollIntervalSec(
+            Boolean(this._status && this._status.busy), streamOk,
+            this._failStreak, this._mgr.pollSeconds);
+        if (interval === this._heartbeatInterval)
+            return;
+        this._heartbeatInterval = interval;
+        if (this._heartbeatId)
+            GLib.source_remove(this._heartbeatId);
+        this._heartbeatId = this._mgr.addTimeout(interval, () => {
+            this._pollOnce();
+            return true;
+        });
+    }
+
+    // An event wants a poll now, rate-limited so a burst cannot stack
+    // attempts.
+    _triggerPoll() {
+        if (this._stopped)
+            return;
+        const now = Date.now() / 1000;
+        if (this._lastTriggerAt !== null &&
+                now - this._lastTriggerAt < TRIGGER_MIN_INTERVAL_SEC)
+            return;
+        this._lastTriggerAt = now;
+        this._pollOnce();
     }
 
     // Derive the new status from a poll result and render it. The status
@@ -620,6 +631,7 @@ class ServerIndicator {
             this._liveSlots.clear();
         this._syncLog();
         this._render();
+        this._retuneHeartbeat();
     }
 
     // Render the current status (rows + icon) without deriving a new one.
@@ -644,11 +656,19 @@ class ServerIndicator {
             onEvent: (type, data) => this._onStreamEvent(type, data),
             // The initial snapshot may already differ from what the last poll
             // saw; and a close (server restart, network drop, revoked key) is
-            // the fastest down signal there is, so poll at once on both.
-            onOpen: () => this._pollNow(),
-            onClose: () => this._pollNow(),
+            // the fastest down signal there is, so poll at once on both. The
+            // stream state also sets the heartbeat interval.
+            onOpen: () => {
+                this._retuneHeartbeat();
+                this._triggerPoll();
+            },
+            onClose: () => {
+                this._retuneHeartbeat();
+                this._triggerPoll();
+            },
             onUnsupported: () => {
                 this._streamDisabled = true;
+                this._retuneHeartbeat();
                 log(`llama-swap-indicator: ${displayName(this._entry)}: `
                     + 'server has no /api/events; polling only');
             },
@@ -666,7 +686,7 @@ class ServerIndicator {
             const sig = info.kind + ':' + (info.model || '');
             if (sig !== this._lastStreamKey) {
                 this._lastStreamKey = sig;
-                this._pollNow();
+                this._triggerPoll();
             }
             return;
         }
@@ -682,7 +702,7 @@ class ServerIndicator {
                 if (!data || data.operation === 'snapshot')
                     return;
             }
-            this._pollNow();
+            this._triggerPoll();
         }
     }
 
@@ -692,7 +712,7 @@ class ServerIndicator {
     keyChanged() {
         this._stopLog();
         this._syncLog();
-        this._pollNow();
+        this._triggerPoll();
     }
 
     _stopLog() {
@@ -761,22 +781,6 @@ class ServerIndicator {
         }
         this._status = touch(this._status, now);
         this._render();
-    }
-
-    // Poll at once: drop the pending timer. While a chain is in flight the
-    // request is remembered and the chain re-runs when it finishes (see _poll).
-    _pollNow() {
-        if (this._stopped)
-            return;
-        if (this._polling) {
-            this._pollDirty = true;
-            return;
-        }
-        if (this._timeoutId) {
-            GLib.source_remove(this._timeoutId);
-            this._timeoutId = null;
-        }
-        this._poll();
     }
 
     // Age the "last activity" text without a network round trip.
