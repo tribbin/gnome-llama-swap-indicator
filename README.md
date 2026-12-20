@@ -3,7 +3,7 @@
 A GNOME Shell panel indicator for [llama-swap](https://github.com/mostlygeek/llama-swap)
 servers: one orb in the top panel per server.
 
-<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open">
+<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open" style="border: 1px solid currentColor">
 
 ## Features
 
@@ -30,7 +30,7 @@ a newer release.
 
 ## Configuration
 
-<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands">
+<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands" style="border: 1px solid currentColor">
 
 The sharing integration is optional and runs your own scripts
 to cover your needs.
