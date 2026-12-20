@@ -106,25 +106,22 @@ export function backoffMs(retries, base, cap) {
 // a healthy stream rebuilds rarely, a dead one is noticed within two minutes.
 export const STREAM_SESSION_TIMEOUT_S = 120;
 
-// Inflight upserts also carry response-byte and timing updates for requests
-// already in flight. Only an unseen request ID starts a new request and
-// invalidates the previous prefill/speed display.
+// The set of in-flight request IDs: upserts add, removals drop, a snapshot
+// replaces.
 export function inflightUpdate(ids, data) {
     const next = new Set(ids);
     if (!data || typeof data !== 'object')
-        return { ids: next, started: false };
+        return next;
     if (data.operation === 'snapshot') {
-        return { ids: new Set((Array.isArray(data.requests)
+        return new Set((Array.isArray(data.requests)
             ? data.requests : []).filter(r => r && r.id != null)
-            .map(r => String(r.id))), started: false };
+            .map(r => String(r.id)));
     }
     if (data.operation === 'upsert' && data.request?.id != null) {
-        const id = String(data.request.id);
-        const started = !next.has(id);
-        next.add(id);
-        return { ids: next, started };
+        next.add(String(data.request.id));
+        return next;
     }
     if (data.operation === 'remove' && data.id != null)
         next.delete(String(data.id));
-    return { ids: next, started: false };
+    return next;
 }

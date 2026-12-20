@@ -141,32 +141,26 @@ async function main() {
     check('capped', backoffMs(10) === 15000 && backoffMs(100) === 15000);
     check('negative retries clamp to base', backoffMs(-3) === 1000);
 
-    section('inflight IDs and live phase lifetime');
+    section('inflight ID set');
 
-    let active = inflightUpdate(new Set(), { operation: 'snapshot',
+    let ids = inflightUpdate(new Set(), { operation: 'snapshot',
         requests: [{ id: 'existing' }] });
-    check('snapshot seeds existing IDs without starting a request',
-        !active.started && active.ids.has('existing'));
-    active = inflightUpdate(active.ids, { operation: 'upsert',
+    check('snapshot seeds the existing IDs', ids.has('existing'));
+    ids = inflightUpdate(ids, { operation: 'upsert',
         request: { id: 'existing', resp_bytes: 4096 } });
-    check('response-byte upsert does not reset live phase',
-        !active.started && active.ids.has('existing'));
-    active = inflightUpdate(active.ids, { operation: 'upsert',
+    check('upsert of a known ID keeps it', ids.has('existing'));
+    ids = inflightUpdate(ids, { operation: 'upsert',
         request: { id: 'new', resp_bytes: 0 } });
-    check('new request upsert resets live phase once',
-        active.started && active.ids.has('new'));
-    active = inflightUpdate(active.ids, { operation: 'upsert',
+    check('upsert of an unseen ID adds it', ids.has('new'));
+    ids = inflightUpdate(ids, { operation: 'upsert',
         request: { id: 'new', resp_bytes: 2048 } });
-    check('updates to the same request preserve live phase',
-        !active.started && active.ids.size === 2);
-    active = inflightUpdate(active.ids, { operation: 'remove', id: 'new' });
-    check('remove makes ID available for a future request',
-        !active.started && !active.ids.has('new'));
-    active = inflightUpdate(active.ids, { operation: 'snapshot', requests: [] });
-    check('reconnect snapshot replaces old IDs',
-        !active.started && active.ids.size === 0);
-    check('invalid payload does not clear active IDs',
-        inflightUpdate(new Set(['existing']), null).ids.has('existing'));
+    check('a repeat upsert does not grow the set', ids.size === 2);
+    ids = inflightUpdate(ids, { operation: 'remove', id: 'new' });
+    check('remove drops the ID', !ids.has('new'));
+    ids = inflightUpdate(ids, { operation: 'snapshot', requests: [] });
+    check('a snapshot replaces the set', ids.size === 0);
+    check('an invalid payload keeps the IDs',
+        inflightUpdate(new Set(['existing']), null).has('existing'));
 
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);
