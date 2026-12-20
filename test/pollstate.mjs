@@ -153,11 +153,15 @@ async function main() {
     s = nextStatus(s, readyInfo(METRICS_GREW), 1120);
     check('no growth keeps lastActive', s.lastActive === 1060);
 
-    // Same model, counters went down (restart under the same model):
-    // behaviour pinned to the old tracker; lastActive is kept and ages.
+    // Same model, counters went down: a backend restart under the same
+    // model resets llama.cpp's cumulative counters, so the tracker
+    // restarts here like a model change.
     s = nextStatus(s, readyInfo(METRICS_IDLE), 1180);
-    check('counter decrease keeps lastActive', s.lastActive === 1060);
-    check('counter decrease updates the counter', s.counter === 1234 + 567);
+    check('counter decrease restarts the tracker',
+        s.lastActive === null && s.counter === 1234 + 567);
+    // Fresh growth after the reset stamps again.
+    s = nextStatus(s, readyInfo(METRICS_GREW), 1200);
+    check('post-reset growth stamps last active', s.lastActive === 1200);
 
     // Model change: tracker restarts.
     s = nextStatus(s, readyInfo(METRICS_GREW, 'other'), 1240);

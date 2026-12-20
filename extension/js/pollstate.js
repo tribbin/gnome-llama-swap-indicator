@@ -145,8 +145,13 @@ export function nextStatus(prev, info, nowSec) {
         }
     }
     const activity = m.tokensPredicted + m.promptTokens;
-    if (p.counterModel !== info.model) {
-        // New model (or first readable poll): start the tracker here.
+    if (p.counterModel !== info.model
+            || (p.counter !== null && p.counter !== undefined
+                && activity < p.counter)) {
+        // New model (or first readable poll), or a counter regression under
+        // the same model: a backend restart resets llama.cpp's cumulative
+        // counters, and keeping the old lastActive would age a stale value
+        // past a fresh generation. Start the tracker here.
         status.counter = activity;
         status.lastActive = null;
     } else if (p.counter !== null && p.counter !== undefined
