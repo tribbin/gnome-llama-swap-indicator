@@ -3,45 +3,42 @@
 A GNOME Shell panel indicator for [llama-swap](https://github.com/mostlygeek/llama-swap)
 servers: one orb in the top panel per server.
 
-![The panel orb and the menu of a busy server: the name and model row, the live status rows (one per parallel session), the sharing row, and unload](img/menu.png)
+<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open">
 
 ## Features
 
 - One icon per server: down, idle, loading, ready, or busy.
+- Any number of servers.
 - Live decode speed and prefill progress.
-- One menu row per parallel session.
+- Display parallel sessions per server.
 - Unload model and Open Web UI from the menu.
 - Optional sharing control, driven by your own scripts.
-- Any number of servers, each with its own API key if the server needs one.
-- Settings stored in dconf, API keys in the system keyring.
+- Settings stored in dconf, API keys in your keyring.
 
-<img src="img/states.svg" alt="The five panel icon states: down, idle, loading, ready, busy" width="440">
+<img src="img/states.svg" alt="The five panel icon states: down, idle, loading, ready, busy" width="100%">
 
 ## Install
 
-1. Copy the `extension/` directory to
-   `~/.local/share/gnome-shell/extensions/llama-swap-indicator@tribbin.github.io`
-   (the folder must be named exactly the uuid).
-2. `gnome-extensions enable llama-swap-indicator@tribbin.github.io`
-3. On Wayland, log out and back in.
+Download the release ZIP and install it:
 
-Updating means re-copying and logging out again; the shell caches extension code.
+    wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/download/v1.1.0/llama-swap-indicator-v1.1.0.zip
+    gnome-extensions install --force llama-swap-indicator-v1.1.0.zip
+    gnome-extensions enable llama-swap-indicator@tribbin.github.io
+
+Log out and back in to load the extension.
 
 ## Configuration
 
-Open Settings from the extension's row menu in the Extensions app. Each server
-has a name, a URL, an API key, and optional sharing control scripts.
+<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands">
 
-![The prefs dialog: the server list with one server, its row expanded](img/prefs.png)
+The sharing integration is optional and runs your own scripts
+to cover your needs.
 
-The sharing scripts: an allow command and a block command flip sharing, and a
-status command reports the state. The status output is searched for the whole
-words `off`/`blocked` or `on`/`allowed` (case-insensitive); empty output falls
-back to the exit code, 0 meaning on.
-
-## Tests
-
-Run the tests with `tools/run-tests.sh`.
+| Command | Expected return |
+| --- | --- |
+| allow | *nothing; its output is ignored* |
+| block | *nothing; its output is ignored* |
+| status | `on`/`allowed` or `off`/`blocked` as whole words, case-insensitive.<br>The exit code can be used instead of the output: 0 means on. |
 
 ## License
 
