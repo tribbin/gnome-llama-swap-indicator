@@ -3,7 +3,7 @@
 A GNOME Shell panel indicator for [llama-swap](https://github.com/mostlygeek/llama-swap)
 servers: one orb in the top panel per server.
 
-<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open">
+<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open" style="border: 1px solid currentColor">
 
 ## Features
 
@@ -19,17 +19,18 @@ servers: one orb in the top panel per server.
 
 ## Install
 
-Download the release ZIP and install it:
+Download the latest release ZIP and install it:
 
-    wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/download/v1.1.0/llama-swap-indicator-v1.1.0.zip
-    gnome-extensions install --force llama-swap-indicator-v1.1.0.zip
+    wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/latest/download/llama-swap-indicator.zip
+    gnome-extensions install --force llama-swap-indicator.zip
     gnome-extensions enable llama-swap-indicator@tribbin.github.io
 
-Log out and back in to load the extension.
+Log out and back in to load the extension. The same commands upgrade to
+a newer release.
 
 ## Configuration
 
-<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands">
+<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands" style="border: 1px solid currentColor">
 
 The sharing integration is optional and runs your own scripts
 to cover your needs.
