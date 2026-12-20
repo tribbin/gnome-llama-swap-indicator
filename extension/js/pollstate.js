@@ -6,6 +6,9 @@
 // API:
 //   runningInfo(body)   /running JSON to { kind, model, proxy }; null when
 //                       unparseable (the caller maps that to idle)
+//   httpStatusInfo(status)   an HTTP status to { kind: 'auth' } for
+//                       401/403, null for 2xx (the body decides), else
+//                       { kind: 'error', status }
 //   metricsInfo(text)   metrics text to the counter numbers; null when
 //                       unreachable
 //   nextStatus(prev, info, nowSec)   the status object, carrying the
@@ -19,7 +22,7 @@
 //
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
-// { kind: 'idle' }, { kind: 'loading', model },
+// { kind: 'error', status }, { kind: 'idle' }, { kind: 'loading', model },
 // { kind: 'ready', model, proxy, metrics } (metrics null when unreachable).
 
 // The /running response body to { kind, model, proxy }, or null when it does
@@ -46,6 +49,17 @@ export function runningInfo(body) {
         return { kind: 'loading', model };
     const proxy = typeof m.proxy === 'string' ? m.proxy : '';
     return { kind: 'ready', model, proxy };
+}
+
+// An HTTP response status to the poll info it dictates: 401 and 403 are
+// auth failures; 2xx returns null so the body decides as before; every
+// other status is a server error carrying the code.
+export function httpStatusInfo(status) {
+    if (status === 401 || status === 403)
+        return { kind: 'auth' };
+    if (status >= 200 && status < 300)
+        return null;
+    return { kind: 'error', status };
 }
 
 // The metrics response body to the counters the rows are built from, or
@@ -85,6 +99,9 @@ export function nextStatus(prev, info, nowSec) {
         kind: info.kind,
         model: info.model !== undefined ? info.model : null,
         url: info.url !== undefined ? info.url : null,
+        // the HTTP code for an error status, null for every other kind
+        httpStatus: info.kind === 'error' && info.status !== undefined
+            ? info.status : null,
         metrics: null,
         busy: false,
         phase: null,
@@ -214,6 +231,12 @@ export function statusRows(status, name, live = null) {
         return rows(nameLine, 'down: not answering', 'down', false);
     case 'auth':
         return rows(nameLine, 'auth failed', 'down', false);
+    case 'error':
+        // A non-2xx /running answer, reported as it is instead of the
+        // calm idle a broken server used to render as.
+        return rows(nameLine, status.httpStatus
+            ? `server error (HTTP ${status.httpStatus})` : 'server error',
+            'down', false);
     case 'idle':
         return rows(nameLine, 'idle', 'idle', false);
     case 'loading':

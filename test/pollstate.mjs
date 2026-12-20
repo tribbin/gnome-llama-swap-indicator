@@ -7,8 +7,8 @@
 // shapes and real llama.cpp metrics text. The timeout wrapper in
 // tools/run-tests.sh is the hard watchdog, as everywhere else (this gjs
 // build has no in-process exit).
-import { runningInfo, metricsInfo, nextStatus, statusRows, idleText, touch,
-         pollIntervalSec } from '../extension/js/pollstate.js';
+import { runningInfo, httpStatusInfo, metricsInfo, nextStatus, statusRows,
+         idleText, touch, pollIntervalSec } from '../extension/js/pollstate.js';
 import { logState } from '../extension/js/logstate.js';
 
 let failures = 0;
@@ -86,6 +86,24 @@ async function main() {
     const rn = runningInfo('{"running":[null]}');
     check('null first entry does not throw',
         rn !== null && rn.kind === 'loading' && rn.model === '');
+
+    section('httpStatusInfo');
+
+    check('200 -> null, the body decides', httpStatusInfo(200) === null);
+    check('204 -> null', httpStatusInfo(204) === null);
+    const h401 = httpStatusInfo(401);
+    check('401 -> auth', h401 !== null && h401.kind === 'auth');
+    const h403 = httpStatusInfo(403);
+    check('403 -> auth', h403 !== null && h403.kind === 'auth');
+    const h404 = httpStatusInfo(404);
+    check('404 -> error carrying the status',
+        h404 !== null && h404.kind === 'error' && h404.status === 404);
+    const h500 = httpStatusInfo(500);
+    check('500 -> error carrying the status',
+        h500 !== null && h500.kind === 'error' && h500.status === 500);
+    const h502 = httpStatusInfo(502);
+    check('502 -> error carrying the status',
+        h502 !== null && h502.kind === 'error' && h502.status === 502);
 
     section('metricsInfo');
 
@@ -201,6 +219,16 @@ async function main() {
     const d = nextStatus(null, { kind: 'down', url: 'http://x:9000' }, 5000);
     check('down status carries the url', d.url === 'http://x:9000');
 
+    // An error status carries its HTTP code for the render; every other
+    // kind carries null.
+    check('error carries the http status',
+        nextStatus(null, { kind: 'error', status: 500 }, 6000).httpStatus
+            === 500);
+    check('auth carries no http status',
+        nextStatus(null, { kind: 'auth' }, 6000).httpStatus === null);
+    check('error without a status carries null',
+        nextStatus(null, { kind: 'error' }, 6000).httpStatus === null);
+
     section('idleText');
 
     check('null -> idle', idleText(null, 100) === 'idle');
@@ -236,6 +264,18 @@ async function main() {
     check('auth rows', r4.nameLine === 'home: (no model)'
         && r4.statusLine === 'auth failed'
         && r4.icon === 'down' && r4.unloadable === false);
+
+    const rErr = statusRows(nextStatus(null,
+        { kind: 'error', status: 404 }, 0), 'home');
+    check('error rows carry the code', rErr.nameLine === 'home: (no model)'
+        && rErr.statusLine === 'server error (HTTP 404)'
+        && rErr.icon === 'down' && rErr.unloadable === false,
+        rErr.statusLine);
+    const rErrBare = statusRows(nextStatus(null, { kind: 'error' }, 0), 'home');
+    check('error rows without a code',
+        rErrBare.statusLine === 'server error'
+        && rErrBare.icon === 'down' && rErrBare.unloadable === false,
+        rErrBare.statusLine);
 
     const r5 = statusRows(nextStatus(null, { kind: 'idle' }, 0), 'home');
     check('idle rows', r5.nameLine === 'home: (no model)'
