@@ -23,8 +23,9 @@
 //   block ends at a blank line; a UTF-8 continuation byte can never be 0x0A,
 //   so a block boundary can never fall inside a multi-byte character).
 //
-// gi://Soup here is libsoup 2.4: send_async takes
-// (msg, io_priority, cancellable, callback).
+// gi://Soup here is libsoup 3: the only typelib installed is
+// Soup-3.0.typelib. This GJS build binds send_async in the four-argument
+// (msg, io_priority, cancellable, callback) form.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
