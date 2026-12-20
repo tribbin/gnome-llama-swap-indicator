@@ -694,8 +694,7 @@ class ServerIndicator {
             // inflight upserts/removals are request arrivals and completions,
             // activity fires after each request; either way, re-read metrics.
             if (type === 'inflight') {
-                const update = inflightUpdate(this._inflightIds, data);
-                this._inflightIds = update.ids;
+                this._inflightIds = inflightUpdate(this._inflightIds, data);
                 // Live state is per slot and cleared by the log stream, not
                 // by inflight IDs: clearing here would blank the other
                 // parallel sessions' rows until their next log line.

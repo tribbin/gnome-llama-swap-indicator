@@ -6,14 +6,15 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import { backoffMs } from './streamstate.js';
+import { backoffMs, STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
 
 export class LogStream {
-    constructor(url, getKey, addTimeout, onLine) {
+    constructor(url, getKey, addTimeout, onLine, sessionTimeoutS) {
         this._url = url;
         this._getKey = getKey;
         this._addTimeout = addTimeout;
         this._onLine = onLine;
+        this._sessionTimeoutS = sessionTimeoutS || STREAM_SESSION_TIMEOUT_S;
         this._stopped = false;
         this._unsupported = false;
         this._retries = 0;
@@ -55,7 +56,7 @@ export class LogStream {
             if (key)
                 msg.get_request_headers().append('Authorization', 'Bearer ' + key);
             const session = this._session = new Soup.Session();
-            session.timeout = 0;
+            session.timeout = this._sessionTimeoutS;
             const cancellable = this._cancellable = new Gio.Cancellable();
             this._buf = new Uint8Array(0);
             session.send_async(msg, GLib.PRIORITY_DEFAULT, cancellable,

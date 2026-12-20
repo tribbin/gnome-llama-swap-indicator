@@ -12,21 +12,25 @@
 // refresh); a 404 reports opts.onUnsupported once and stops retrying
 // (older llama-swap has no /api/events; interval polling remains).
 //
-// Two traps:
-// - The stream session must have no timeout: the connection is meant to stay
-//   open, and the poll session's 2 s timeout would cut it.
+// The session lifetime is bounded (STREAM_SESSION_TIMEOUT_S): a connection
+// that dies silently produces no error and no EOF, so the timeout cancels
+// the message and the reconnect resyncs instead of the read hanging forever.
+//
+// One trap:
 // - This GJS build's TextDecoder rejects the `stream` option, so a chunk
 //   boundary inside a multi-byte character would garble it. The read loop
 //   therefore buffers raw bytes and decodes only complete SSE blocks (a
 //   block ends at a blank line; a UTF-8 continuation byte can never be 0x0A,
 //   so a block boundary can never fall inside a multi-byte character).
 //
-// gi://Soup here is libsoup 2.4: send_async takes
-// (msg, io_priority, cancellable, callback).
+// gi://Soup here is libsoup 3: the only typelib installed is
+// Soup-3.0.typelib. This GJS build binds send_async in the four-argument
+// (msg, io_priority, cancellable, callback) form.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import { splitSse, parseEnvelope, backoffMs } from './streamstate.js';
+import { splitSse, parseEnvelope, backoffMs,
+         STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
 
 // Append b to a, returning a new buffer. get_data() yields a Uint8Array on
 // this build; the guard keeps a plain ArrayBuffer working too.
@@ -38,10 +42,15 @@ function appendBytes(a, b) {
     return out;
 }
 
+// The same 64 KiB cap logstream.js applies: a server that never closes a
+// block would otherwise grow the buffer without bound.
+const BUFFER_CAP = 65536;
+
 export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
     //   addTimeout(sec, cb) manager timer helper, seconds
+    //   sessionTimeoutS     session lifetime override in seconds (tests)
     //   onEvent(type, data) one parsed event
     //   onOpen()            the stream is open (initial snapshot follows)
     //   onClose(err)        the stream closed or failed to open (err or null)
@@ -58,6 +67,8 @@ export class EventStream {
         this._buf = new Uint8Array(0);
         this._decoder = new TextDecoder();
         this._healthy = false;
+        // One cap journal line per instance (see _read).
+        this._capReported = false;
     }
 
     // Whether the connection is open right now. extension.js uses this to
@@ -110,9 +121,9 @@ export class EventStream {
             if (this._stopped || this._unsupported)
                 return;
             const session = this._session = new Soup.Session();
-            // No timeout on a stream session: the connection is meant to stay
-            // open indefinitely (see the header note).
-            session.timeout = 0;
+            // Bounded lifetime (see STREAM_SESSION_TIMEOUT_S).
+            session.timeout = this._opts.sessionTimeoutS
+                || STREAM_SESSION_TIMEOUT_S;
             const msg = Soup.Message.new('GET', this._url);
             if (!msg) {
                 // Unparseable URL: the poll loop reports bad-url; nothing to
@@ -207,6 +218,18 @@ export class EventStream {
                         const env = parseEnvelope(message);
                         if (env && this._opts.onEvent)
                             this._opts.onEvent(env.type, env.data);
+                    }
+                }
+                // Cap the partial tail; dispatch ran first so well-formed
+                // data is never lost. One journal line per instance keeps a
+                // misbehaving server diagnosable without flooding the log.
+                if (this._buf.length > BUFFER_CAP) {
+                    this._buf = new Uint8Array(0);
+                    if (!this._capReported) {
+                        this._capReported = true;
+                        log(`llama-swap-indicator: ${this._url}: event stream `
+                            + 'buffer over 64 KiB; dropped an unterminated '
+                            + 'block');
                     }
                 }
                 this._read(stream);
