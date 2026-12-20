@@ -7,7 +7,8 @@
 // shapes and real llama.cpp metrics text. The timeout wrapper in
 // tools/run-tests.sh is the hard watchdog, as everywhere else (this gjs
 // build has no in-process exit).
-import { runningInfo, metricsInfo, nextStatus, statusRows, idleText, touch } from '../extension/js/pollstate.js';
+import { runningInfo, metricsInfo, nextStatus, statusRows, idleText, touch,
+         pollIntervalSec } from '../extension/js/pollstate.js';
 import { logState } from '../extension/js/logstate.js';
 
 let failures = 0;
@@ -425,6 +426,20 @@ async function main() {
     const aged = statusRows(touch(grown, 1061), 'home');
     check('aged status line', aged.statusLine === 'idle (1m)',
         aged.statusLine);
+
+    section('pollIntervalSec (heartbeat interval)');
+
+    check('busy polls at 3 s', pollIntervalSec(true, true, 0, 5) === 3);
+    check('busy wins over everything',
+        pollIntervalSec(true, false, 9, 5) === 3);
+    check('healthy stream leaves a 60 s backstop',
+        pollIntervalSec(false, true, 0, 5) === 60);
+    check('a fail streak backs off to 30 s',
+        pollIntervalSec(false, false, 2, 5) === 30);
+    check('otherwise the configured interval',
+        pollIntervalSec(false, false, 0, 5) === 5);
+    check('configured interval is honored',
+        pollIntervalSec(false, false, 0, 10) === 10);
 
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);

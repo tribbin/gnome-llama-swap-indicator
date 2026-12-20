@@ -22,6 +22,7 @@
 //                  cancellable, callback)
 //   password_lookup(schema, attributes, cancellable, callback)
 //   password_clear(schema, attributes, cancellable, callback)
+import GLib from 'gi://GLib';
 import Secret from 'gi://Secret';
 
 const SCHEMA_NAME = 'io.github.tribbin.llama_swap_indicator';
@@ -53,6 +54,22 @@ let _warned = false;
 // Test hook: change the TTL so the expiry path runs without a long sleep.
 export function setCacheTtlForTest(ms) {
     _cacheTtlMs = ms;
+}
+
+// A Secret Service reply that never arrives must not wedge getKey: GDBus
+// calls have no default timeout. After the read timeout the lookup gives
+// up with an empty map; a late reply is dropped. The next read retries.
+export const READ_TIMEOUT_MS = 3000;
+let _readTimeoutMs = READ_TIMEOUT_MS;
+
+// Test hooks: shrink the read timeout, and swap the lookup (it drives the
+// callback with a map, or never, to simulate a hang).
+export function setReadTimeoutForTest(ms) {
+    _readTimeoutMs = ms;
+}
+let _lookup = null;
+export function setLookupForTest(fn) {
+    _lookup = fn;
 }
 
 // Pure freshness check (exported for tests): an entry is fresh when it was
@@ -112,8 +129,30 @@ function keyOf(map, slot) {
 }
 
 // Read the whole map. cb(map); on any D-Bus failure the map is empty.
+// First answer wins: the timeout, the reply or a sync error; the rest drop.
 function readMap(cb) {
+    let settled = false;
+    let timerId = null;
+    const answer = map => {
+        if (settled)
+            return;
+        settled = true;
+        if (timerId) {
+            GLib.source_remove(timerId);
+            timerId = null;
+        }
+        cb(map);
+    };
     try {
+        timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, _readTimeoutMs, () => {
+            timerId = null;
+            answer({});
+            return false;
+        });
+        if (_lookup) {
+            _lookup(answer);
+            return;
+        }
         Secret.password_lookup(schema(), attrs(), null, (src, result) => {
             let text = null;
             try {
@@ -121,11 +160,11 @@ function readMap(cb) {
             } catch (e) {
                 warnOnce(e);
             }
-            cb(parseMap(text));
+            answer(parseMap(text));
         });
     } catch (e) {
         warnOnce(e);
-        cb({});
+        answer({});
     }
 }
 

@@ -15,6 +15,7 @@
 //   idleText(lastActive, nowSec)     the "idle (5m)" phrasing
 //   touch(status, nowSec)            a copy with a fresh "now", for the
 //                       no-network repaint
+//   pollIntervalSec(...)             the poll interval decision, as data
 //
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
@@ -152,6 +153,19 @@ export function touch(status, nowSec) {
     if (!status)
         return status;
     return Object.assign({}, status, { now: nowSec });
+}
+
+// The poll interval for one heartbeat tick: 3 s while busy, a 60 s backstop
+// while the event stream is healthy, 30 s during a fail streak, else the
+// configured interval.
+export function pollIntervalSec(busy, streamOk, failStreak, pollSeconds) {
+    if (busy)
+        return 3;
+    if (streamOk)
+        return 60;
+    if (failStreak > 0)
+        return 30;
+    return pollSeconds;
 }
 
 // The idle phrasing for a ready server with no work in flight: bare "idle"
