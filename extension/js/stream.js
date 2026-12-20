@@ -38,6 +38,10 @@ function appendBytes(a, b) {
     return out;
 }
 
+// The same 64 KiB cap logstream.js applies: a server that never closes a
+// block would otherwise grow the buffer without bound.
+const BUFFER_CAP = 65536;
+
 export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
@@ -58,6 +62,8 @@ export class EventStream {
         this._buf = new Uint8Array(0);
         this._decoder = new TextDecoder();
         this._healthy = false;
+        // One cap journal line per instance (see _read).
+        this._capReported = false;
     }
 
     // Whether the connection is open right now. extension.js uses this to
@@ -207,6 +213,18 @@ export class EventStream {
                         const env = parseEnvelope(message);
                         if (env && this._opts.onEvent)
                             this._opts.onEvent(env.type, env.data);
+                    }
+                }
+                // Cap the partial tail; dispatch ran first so well-formed
+                // data is never lost. One journal line per instance keeps a
+                // misbehaving server diagnosable without flooding the log.
+                if (this._buf.length > BUFFER_CAP) {
+                    this._buf = new Uint8Array(0);
+                    if (!this._capReported) {
+                        this._capReported = true;
+                        log(`llama-swap-indicator: ${this._url}: event stream `
+                            + 'buffer over 64 KiB; dropped an unterminated '
+                            + 'block');
                     }
                 }
                 this._read(stream);
