@@ -19,13 +19,14 @@ servers: one orb in the top panel per server.
 
 ## Install
 
-Download the release ZIP and install it:
+Download the latest release ZIP and install it:
 
-    wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/download/v1.1.0/llama-swap-indicator-v1.1.0.zip
-    gnome-extensions install --force llama-swap-indicator-v1.1.0.zip
+    wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/latest/download/llama-swap-indicator.zip
+    gnome-extensions install --force llama-swap-indicator.zip
     gnome-extensions enable llama-swap-indicator@tribbin.github.io
 
-Log out and back in to load the extension.
+Log out and back in to load the extension. The same commands upgrade to
+a newer release.
 
 ## Configuration
 
