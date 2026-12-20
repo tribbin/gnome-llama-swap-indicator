@@ -1,13 +1,17 @@
-// Test harness for stream.js: the event-stream buffer cap.
+// Test harness for stream.js and logstream.js: the event-stream buffer cap
+// and the bounded session lifetime.
 //
 // Run with:  timeout 120 gjs -m test/stream.mjs
 //
-// The read loop is driven through a fake input stream whose read_bytes_async
-// completes synchronously (empty data is EOF), so the cap behaviour is
-// exercised without sockets. The external timeout in tools/run-tests.sh is
-// the hard watchdog, as everywhere else (this gjs build has no in-process
-// exit).
+// The cap section drives the read loop through a fake input stream whose
+// read_bytes_async completes synchronously (empty data is EOF), so no sockets
+// are needed. The session-lifetime section runs a real black-hole Soup.Server
+// on a local port. The external timeout in tools/run-tests.sh is the hard
+// watchdog, as everywhere else (this gjs build has no in-process exit).
+import GLib from 'gi://GLib';
+import Soup from 'gi://Soup';
 import { EventStream } from '../extension/js/stream.js';
+import { LogStream } from '../extension/js/logstream.js';
 
 let failures = 0;
 let passes = 0;
@@ -129,6 +133,75 @@ async function main() {
         maxBuf <= CAP, `max buffer ${maxBuf}`);
     check('the burst logs once', logLines.length === 1,
         `log lines: ${logLines.length}`);
+
+    section('bounded session lifetime (real sockets)');
+
+    // A Soup.Server whose handler pauses the message and never answers is a
+    // black hole: the connection stays open, so only the injected session
+    // timeout can end it. Verified on libsoup 3 / gjs 1.82.3: the timeout
+    // cancels the whole message pre-response ("Socket I/O timed out").
+    let port = 0;
+    const accepts = { events: 0, logs: 0 };
+    const server = new Soup.Server({});
+    server.add_handler('/api/events', (srv, msg) => {
+        accepts.events++;
+        srv.pause_message(msg);
+    });
+    server.add_handler('/logs/stream/x', (srv, msg) => {
+        accepts.logs++;
+        srv.pause_message(msg);
+    });
+    for (let p = 21950; p <= 21959 && !port; p++) {
+        try {
+            if (server.listen_all(p, 0))
+                port = p;
+        } catch (e) {
+            // port busy: try the next
+        }
+    }
+    check('a local port is free', port !== 0,
+        port ? `bound to ${port}` : '21950-21959 all busy');
+
+    if (port) {
+        const base = `http://127.0.0.1:${port}`;
+        const addTimeout = (sec, cb) =>
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, sec, cb);
+        const closes = [];
+        const lines = [];
+        const es = new EventStream(base, {
+            getKey: cb => cb(null),
+            addTimeout,
+            sessionTimeoutS: 1,
+            onClose: err => closes.push(err),
+        });
+        const ls = new LogStream(`${base}/logs/stream/x?no-history`,
+            cb => cb(null), addTimeout, line => lines.push(line), 1);
+        es.start();
+        ls.start();
+        // Two timeout cycles (1 s timeout + 1 s backoff): after ~4 s both
+        // streams must have been force-closed and reconnected at least twice.
+        const loop = GLib.MainLoop.new(null, false);
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 4200, () => {
+            es.stop();
+            ls.stop();
+            loop.quit();
+            return false;
+        });
+        loop.run();
+
+        check('the event stream reconnects (server accepted twice)',
+            accepts.events >= 2, `accepts=${accepts.events}`);
+        check('the event stream closed at least twice',
+            closes.length >= 2, `closes=${closes.length}`);
+        const first = closes[0];
+        check('the first close carries a timeout error',
+            Boolean(first) && /timed out/i.test(first.message || ''),
+            first ? first.message : 'null');
+        check('the log stream reconnects (server accepted twice)',
+            accepts.logs >= 2, `accepts=${accepts.logs}`);
+        check('the log stream invents no lines', lines.length === 0,
+            `lines=${lines.length}`);
+    }
 
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);

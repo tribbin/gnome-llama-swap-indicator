@@ -12,9 +12,11 @@
 // refresh); a 404 reports opts.onUnsupported once and stops retrying
 // (older llama-swap has no /api/events; interval polling remains).
 //
-// Two traps:
-// - The stream session must have no timeout: the connection is meant to stay
-//   open, and the poll session's 2 s timeout would cut it.
+// The session lifetime is bounded (STREAM_SESSION_TIMEOUT_S): a connection
+// that dies silently produces no error and no EOF, so the timeout cancels
+// the message and the reconnect resyncs instead of the read hanging forever.
+//
+// One trap:
 // - This GJS build's TextDecoder rejects the `stream` option, so a chunk
 //   boundary inside a multi-byte character would garble it. The read loop
 //   therefore buffers raw bytes and decodes only complete SSE blocks (a
@@ -26,7 +28,8 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import { splitSse, parseEnvelope, backoffMs } from './streamstate.js';
+import { splitSse, parseEnvelope, backoffMs,
+         STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
 
 // Append b to a, returning a new buffer. get_data() yields a Uint8Array on
 // this build; the guard keeps a plain ArrayBuffer working too.
@@ -46,6 +49,7 @@ export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
     //   addTimeout(sec, cb) manager timer helper, seconds
+    //   sessionTimeoutS     session lifetime override in seconds (tests)
     //   onEvent(type, data) one parsed event
     //   onOpen()            the stream is open (initial snapshot follows)
     //   onClose(err)        the stream closed or failed to open (err or null)
@@ -116,9 +120,9 @@ export class EventStream {
             if (this._stopped || this._unsupported)
                 return;
             const session = this._session = new Soup.Session();
-            // No timeout on a stream session: the connection is meant to stay
-            // open indefinitely (see the header note).
-            session.timeout = 0;
+            // Bounded lifetime (see STREAM_SESSION_TIMEOUT_S).
+            session.timeout = this._opts.sessionTimeoutS
+                || STREAM_SESSION_TIMEOUT_S;
             const msg = Soup.Message.new('GET', this._url);
             if (!msg) {
                 // Unparseable URL: the poll loop reports bad-url; nothing to

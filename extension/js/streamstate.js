@@ -99,6 +99,13 @@ export function backoffMs(retries, base, cap) {
     return Math.min(b * Math.pow(2, n), c);
 }
 
+// Bounded session lifetime for both stream connections: a silently dead TCP
+// path (sleep, Wi-Fi handoff, NAT expiry) produces no error and no EOF, so
+// without it the read hangs forever. libsoup cancels the whole message when
+// the timeout elapses and the backoff reconnect resyncs the snapshot. 120 s:
+// a healthy stream rebuilds rarely, a dead one is noticed within two minutes.
+export const STREAM_SESSION_TIMEOUT_S = 120;
+
 // Inflight upserts also carry response-byte and timing updates for requests
 // already in flight. Only an unseen request ID starts a new request and
 // invalidates the previous prefill/speed display.
