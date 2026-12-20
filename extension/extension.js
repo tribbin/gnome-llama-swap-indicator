@@ -106,7 +106,6 @@ class ServerIndicator {
         this._stopped = false;
         this._unloadPending = false;
         this._sig = null;
-        this._logHeader = null;
         // one session for this server's polling; the short 2 s timeout
         // keeps a dead server from stalling the chain and backs it off quickly
         this._session = new Soup.Session();
@@ -808,13 +807,6 @@ class ServerIndicator {
         if (typeof this._button.set_tooltip_text === 'function')
             this._button.set_tooltip_text(
                 `${rows.nameLine} (${rows.statusLine})`);
-        // log(), not console.log: console.log from extensions never reaches
-        // the journal in this shell build. Only the name line is logged (the
-        // status line ages every minute); icon transitions log in _iconFor.
-        if (rows.nameLine !== this._logHeader) {
-            this._logHeader = rows.nameLine;
-            log(`llama-swap-indicator: ${rows.nameLine}`);
-        }
     }
 
     // A read-only, full-contrast, centered data row (name, status, and the
