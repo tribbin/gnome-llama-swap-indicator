@@ -798,10 +798,10 @@ class ServerIndicator {
     _rows(rows) {
         if (this._stopped)
             return;
-        // every widget value below is a function of these strings, so an
-        // unchanged signature means nothing to redraw
-        const sig = [rows.nameLine, rows.statusLine,
-            (rows.sessionRows || []).join('|')].join('|');
+        // Serialize the whole rows object: every field, present and future,
+        // participates in the skip, so a new field cannot silently fail to
+        // redraw. The rows are plain data; serialization is deterministic.
+        const sig = JSON.stringify(rows);
         if (sig === this._sig)
             return;
         this._sig = sig;
