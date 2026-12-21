@@ -103,7 +103,7 @@ async function main() {
     check('normalizeEntry generates an id', typeof e1.id === 'string' && e1.id.length > 0);
     check('normalizeEntry defaults keySlot to id', e1.keySlot === e1.id);
     check('normalizeEntry defaults enabled true', e1.enabled === true);
-    check('normalizeEntry defaults notify false', e1.notify === false);
+    check('normalizeEntry omits the dead notify field', !('notify' in e1));
     const e2 = normalizeEntry({ id: 'fixed', keySlot: 'api-key', url: 'http://y' });
     check('normalizeEntry keeps a given id', e2.id === 'fixed');
     check('normalizeEntry keeps a given keySlot', e2.keySlot === 'api-key');
