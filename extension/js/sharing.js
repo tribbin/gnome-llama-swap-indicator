@@ -158,6 +158,12 @@ function runCommand(cmdline, cb) {
     // communicate_utf8_async argument count differs across GJS versions:
     // (cancellable, user_data, cb) here, (cancellable, cb) on older bindings.
     const onDone = (p, res) => {
+        // After the timeout the process is killed: get_exit_status() on a
+        // signal-killed process journals a GLib-GIO-CRITICAL that try/catch
+        // cannot catch, so drop the late callbacks. The guard inside the
+        // wait callback below covers a timeout landing mid-wait.
+        if (settled)
+            return;
         let stdout = '';
         try {
             stdout = p.communicate_utf8_finish(res)[1] || '';
@@ -169,6 +175,8 @@ function runCommand(cmdline, cb) {
         // reaped yet; wait so get_exit_status() is valid.
         try {
             p.wait_async(null, (p2, res2) => {
+                if (settled)
+                    return;
                 let exitStatus = -1;
                 try {
                     p2.wait_finish(res2);
