@@ -3,12 +3,16 @@
 // the server list, per-server API key (Secret Service), and sharing commands
 // all come from the prefs.
 //
-// Poll-state derivation is pure (js/pollstate.js, harness-tested); the
-// per-model log stream only adds transient prefill/rate text. Busy state
-// and last activity come from backend metrics via the proxy's
-// /upstream route (any client with a valid key), falling back to the direct
-// backend port. HTTP is libsoup: in-process and event-driven; only the
-// sharing commands are subprocesses.
+// Model status is stream-first: the server event stream's modelStatus
+// snapshots are the immediate source for the displayed model state
+// (js/streamstate.js derives it), while /running polls reconcile missed
+// events and supply what a snapshot does not carry: transport, auth and
+// HTTP errors, metrics, and the proxy address. Poll-state derivation is
+// pure (js/pollstate.js, harness-tested); the per-model log stream only
+// adds transient prefill/rate text. Busy state and last activity come from
+// backend metrics via the proxy's /upstream route (any client with a valid
+// key), falling back to the direct backend port. HTTP is libsoup:
+// in-process and event-driven; only the sharing commands are subprocesses.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -24,17 +28,21 @@ import { readConfig, onChange, displayName, urlParses, isPlaintextRemote,
 import { getKey, invalidate } from './js/keyring.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
-import { runningInfo, httpStatusInfo, metricsInfo, nextStatus, statusRows,
-         touch, pollIntervalSec } from './js/pollstate.js';
-import { modelStatusInfo, inflightUpdate } from './js/streamstate.js';
+import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
+         nextStreamStatus, statusRows, touch, pollIntervalSec,
+         PollGate } from './js/pollstate.js';
+import { inflightUpdate, ModelStatusTracker } from './js/streamstate.js';
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
 import { logState } from './js/logstate.js';
 
 const NAME = 'llama-swap-indicator';
 
-// Event-driven polls are rate-limited; supersession makes dropped triggers
-// harmless, since the next attempt reads the freshest state anyway.
+// Activity and in-flight events are rate-limited; supersession makes
+// dropped triggers harmless, since the next attempt reads the freshest
+// state anyway. Model-status snapshots bypass the limit: each accepted
+// snapshot applies directly and reconciles with one poll, so a rapid
+// stopping-to-stopped pair is never dropped.
 const TRIGGER_MIN_INTERVAL_SEC = 1;
 
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
@@ -64,12 +72,11 @@ class ServerIndicator {
         this._serverUrl = (entry.url || '').replace(/\/+$/, '');
         this.statusKey = `${NAME}:${entry.id}`;
         this._failStreak = 0;
-        // The event stream is a change detector: push events trigger a
-        // rate-limited immediate poll, and only a poll result writes the
-        // status.
+        // The event stream is the immediate source for the model state:
+        // its snapshots apply directly, and polls reconcile what they miss.
         this._stream = null;
         this._streamDisabled = false;
-        this._lastStreamKey = '';
+        this._snapshots = new ModelStatusTracker();
         this._inflightIds = new Set();
         this._repaintId = null;
         this._logStream = null;
@@ -108,9 +115,10 @@ class ServerIndicator {
         this._stopped = false;
         this._unloadPending = false;
         this._sig = null;
-        // Polling: the generation supersedes older attempts; the heartbeat
-        // keeps the loop alive; the last trigger rate-limits event polls.
-        this._pollGen = 0;
+        // Polling: the gate tags attempts and supersedes them when a
+        // snapshot applies; the heartbeat keeps the loop alive; the last
+        // trigger rate-limits event polls.
+        this._pollGate = new PollGate();
         this._heartbeatId = null;
         this._heartbeatInterval = null;
         this._lastTriggerAt = null;
@@ -553,7 +561,7 @@ class ServerIndicator {
     _pollOnce() {
         if (this._stopped)
             return;
-        const gen = ++this._pollGen;
+        const gen = this._pollGate.begin();
         const url = this._serverUrl;
         if (!url) {
             this._apply({ kind: 'unconfigured' });
@@ -567,10 +575,10 @@ class ServerIndicator {
         // The API key comes from the Secret Service for this server's slot,
         // read async and cached, so a poll does not hit D-Bus every time.
         getKey(this._entry.keySlot, key => {
-            if (this._stopped || gen !== this._pollGen)
+            if (this._stopped || !this._pollGate.current(gen))
                 return;
             this._httpGet(url + '/running', key, (err, body, status) => {
-                if (this._stopped || gen !== this._pollGen)
+                if (this._stopped || !this._pollGate.current(gen))
                     return;
                 this._failStreak = err ? this._failStreak + 1 : 0;
                 if (err) {
@@ -603,7 +611,7 @@ class ServerIndicator {
                     info.model.split('/').map(encodeURIComponent).join('/') +
                     '/metrics';
                 this._httpGet(metricsUrl, key, (err2, text) => {
-                    if (this._stopped || gen !== this._pollGen)
+                    if (this._stopped || !this._pollGate.current(gen))
                         return;
                     if (!err2 && typeof text === 'string') {
                         info.metrics = metricsInfo(text);
@@ -611,7 +619,7 @@ class ServerIndicator {
                         return;
                     }
                     this._httpGet(info.proxy + '/metrics', key, (err3, text3) => {
-                        if (this._stopped || gen !== this._pollGen)
+                        if (this._stopped || !this._pollGate.current(gen))
                             return;
                         info.metrics = (!err3 && typeof text3 === 'string')
                             ? metricsInfo(text3) : null;
@@ -632,7 +640,8 @@ class ServerIndicator {
             && this._stream.healthy;
         const interval = pollIntervalSec(
             Boolean(this._status && this._status.busy), streamOk,
-            this._failStreak, this._mgr.pollSeconds);
+            this._failStreak, this._mgr.pollSeconds,
+            Boolean(this._status && this._status.kind === 'unloading'));
         if (interval === this._heartbeatInterval)
             return;
         this._heartbeatInterval = interval;
@@ -668,6 +677,23 @@ class ServerIndicator {
         this._retuneHeartbeat();
     }
 
+    // Apply one accepted stream snapshot: the display follows the stream at
+    // once, and every in-flight poll attempt is superseded first, so a late
+    // /running reply cannot overwrite the newer snapshot. The reconciliation
+    // poll that follows fills in what a snapshot does not carry: metrics,
+    // the proxy address, and transport, auth and HTTP errors.
+    _applyStream(info) {
+        this._pollGate.invalidate();
+        this._status = nextStreamStatus(this._status, info,
+            Date.now() / 1000);
+        if (!this._status.busy)
+            this._liveSlots.clear();
+        this._syncLog();
+        this._render();
+        this._retuneHeartbeat();
+        this._pollOnce();
+    }
+
     // Render the current status (rows + icon) without deriving a new one.
     _render() {
         if (this._stopped || !this._status)
@@ -688,11 +714,15 @@ class ServerIndicator {
             getKey: cb => getKey(this._entry.keySlot, cb),
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onEvent: (type, data) => this._onStreamEvent(type, data),
-            // The initial snapshot may already differ from what the last poll
-            // saw; and a close (server restart, network drop, revoked key) is
-            // the fastest down signal there is, so poll at once on both. The
-            // stream state also sets the heartbeat interval.
+            // The stream state sets the heartbeat interval on every change.
+            // A close (server restart, network drop, revoked key) is the
+            // fastest down signal there is, so a close polls at once to
+            // find out instead of assuming the server is down.
             onOpen: () => {
+                // The (re)connect's initial snapshot resyncs the server's
+                // state and must apply even when it matches the last
+                // signature; see ModelStatusTracker.
+                this._snapshots.reset();
                 this._retuneHeartbeat();
                 this._triggerPoll();
             },
@@ -710,18 +740,16 @@ class ServerIndicator {
         this._stream.start();
     }
 
-    // The stream is a change detector: observable events trigger an
-    // immediate poll, which remains the only path that writes the status.
+    // Model status comes from the snapshots themselves; activity and
+    // in-flight events still mean "re-read the metrics", rate-limited
+    // because they fire per request.
     _onStreamEvent(type, data) {
         if (this._stopped)
             return;
         if (type === 'modelStatus') {
-            const info = modelStatusInfo(data);
-            const sig = info.kind + ':' + (info.model || '');
-            if (sig !== this._lastStreamKey) {
-                this._lastStreamKey = sig;
-                this._triggerPoll();
-            }
+            const info = this._snapshots.accept(data);
+            if (info)
+                this._applyStream(info);
             return;
         }
         if (type === 'activity' || type === 'inflight') {

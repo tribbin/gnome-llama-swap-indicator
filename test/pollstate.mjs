@@ -8,7 +8,8 @@
 // tools/run-tests.sh is the hard watchdog, as everywhere else (this gjs
 // build has no in-process exit).
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus, statusRows,
-         idleText, touch, pollIntervalSec } from '../extension/js/pollstate.js';
+         nextStreamStatus, idleText, touch, pollIntervalSec,
+         PollGate } from '../extension/js/pollstate.js';
 import { logState } from '../extension/js/logstate.js';
 
 let failures = 0;
@@ -66,6 +67,21 @@ async function main() {
     const rl = runningInfo(RUNNING_LOADING);
     check('state loading -> loading', rl !== null && rl.kind === 'loading');
     check('loading carries the model', rl !== null && rl.model === 'qwen4');
+
+    const ru = runningInfo(JSON.stringify({ running: [
+        { model: 'qwen4', state: 'stopping' },
+    ] }));
+    check('state stopping -> unloading', ru !== null && ru.kind === 'unloading'
+        && ru.model === 'qwen4');
+
+    // The stream snapshot selection must agree with this: /running lists
+    // active models sorted by model ID, and the first entry decides.
+    const rs = runningInfo(JSON.stringify({ running: [
+        { model: 'alpha', state: 'starting' },
+        { model: 'zeta', state: 'ready' },
+    ] }));
+    check('first sorted active entry decides',
+        rs !== null && rs.kind === 'loading' && rs.model === 'alpha');
 
     const rr = runningInfo(RUNNING_READY);
     check('state ready -> ready', rr !== null && rr.kind === 'ready');
@@ -233,6 +249,61 @@ async function main() {
     check('error without a status carries null',
         nextStatus(null, { kind: 'error' }, 6000).httpStatus === null);
 
+    section('nextStreamStatus (stream snapshot apply)');
+
+    // A repeat of the displayed ready model keeps its metrics and activity.
+    let ss = nextStatus(null, readyInfo(METRICS_IDLE), 1000);
+    ss = nextStatus(ss, readyInfo(METRICS_GREW), 1100);
+    check('setup: activity stamped', ss.lastActive === 1100);
+    const kept = nextStreamStatus(ss, { kind: 'ready', model: 'qwen4' }, 1160);
+    check('same ready model keeps metrics',
+        kept.metrics !== null && kept.metrics.tokensPredicted === 1300);
+    check('same ready model keeps last active', kept.lastActive === 1100);
+    check('kept row is the aged idle, not unknown',
+        statusRows(kept, 'home').statusLine === 'idle (1m)');
+
+    // Busy figures survive a repeat for the same model.
+    const busyS = nextStatus(null, readyInfo(METRICS_BUSY), 1000);
+    const genMetrics = METRICS_BUSY
+        .replace('llamacpp:tokens_predicted_total 1234',
+             'llamacpp:tokens_predicted_total 1304')
+        .replace('llamacpp:tokens_predicted_seconds_total 12.5',
+             'llamacpp:tokens_predicted_seconds_total 14.5');
+    const genS = nextStatus(busyS, readyInfo(genMetrics), 1003);
+    const keptBusy = nextStreamStatus(genS,
+        { kind: 'ready', model: 'qwen4' }, 1006);
+    check('same model repeat keeps busy', keptBusy.busy === true
+        && keptBusy.phase === 'generating');
+    check('same model repeat keeps the rate', keptBusy.rate === 35);
+
+    // A genuinely new ready model starts fresh: no metrics from the old
+    // model carry over, and the tracker restarts.
+    const fresh = nextStreamStatus(genS, { kind: 'ready', model: 'other' }, 1006);
+    check('new ready model starts without metrics',
+        fresh.metrics === null && fresh.model === 'other');
+    check('new ready model resets the tracker',
+        fresh.counterModel === null && fresh.lastActive === null);
+    check('new ready model row is unknown until metrics land',
+        statusRows(fresh, 'home').statusLine === 'unknown');
+
+    // Transition kinds replace the displayed state and reset the tracker.
+    const unloadingS = nextStreamStatus(genS,
+        { kind: 'unloading', model: 'qwen4' }, 1006);
+    check('unloading snapshot replaces ready',
+        unloadingS.kind === 'unloading' && unloadingS.model === 'qwen4');
+    check('unloading resets the tracker',
+        unloadingS.counterModel === null && unloadingS.lastActive === null);
+    const idleS = nextStreamStatus(unloadingS, { kind: 'idle' }, 1007);
+    check('idle snapshot ends the unloading',
+        idleS.kind === 'idle' && idleS.model === null);
+
+    // Unknown metrics stay unknown across a repeat.
+    const unknownS = nextStatus(null, { kind: 'ready', model: 'qwen4' }, 1000);
+    const keptUnknown = nextStreamStatus(unknownS,
+        { kind: 'ready', model: 'qwen4' }, 1010);
+    check('unknown metrics stay unknown across repeats',
+        keptUnknown.metrics === null);
+
     section('idleText');
 
     check('null -> idle', idleText(null, 100) === 'idle');
@@ -291,6 +362,18 @@ async function main() {
     check('loading rows', r6.nameLine === 'home: qwen4'
         && r6.statusLine === 'loading'
         && r6.icon === 'loading' && r6.unloadable === false);
+
+    const rUnloading = statusRows(nextStatus(null,
+        { kind: 'unloading', model: 'qwen4' }, 0), 'home');
+    check('unloading rows', rUnloading.nameLine === 'home: qwen4'
+        && rUnloading.statusLine === 'unloading'
+        && rUnloading.icon === 'loading' && rUnloading.unloadable === false,
+        JSON.stringify(rUnloading));
+    const rAfterUnload = statusRows(nextStatus(nextStatus(null,
+        { kind: 'unloading', model: 'qwen4' }, 0), { kind: 'idle' }, 1),
+        'home');
+    check('idle follows unloading', rAfterUnload.nameLine === 'home: (no model)'
+        && rAfterUnload.statusLine === 'idle' && rAfterUnload.icon === 'idle');
 
     const r7 = statusRows(nextStatus(null, {
         kind: 'ready', model: 'qwen4', proxy: 'p', metrics: null,
@@ -476,6 +559,10 @@ async function main() {
     check('busy polls at 3 s', pollIntervalSec(true, true, 0, 5) === 3);
     check('busy wins over everything',
         pollIntervalSec(true, false, 9, 5) === 3);
+    check('unloading polls at 3 s with a healthy stream',
+        pollIntervalSec(false, true, 0, 5, true) === 3);
+    check('unloading polls at 3 s without a stream',
+        pollIntervalSec(false, false, 0, 5, true) === 3);
     check('healthy stream leaves a 60 s backstop',
         pollIntervalSec(false, true, 0, 5) === 60);
     check('a fail streak backs off to 30 s',
@@ -484,6 +571,28 @@ async function main() {
         pollIntervalSec(false, false, 0, 5) === 5);
     check('configured interval is honored',
         pollIntervalSec(false, false, 0, 10) === 10);
+
+    section('PollGate (stream and poll arbitration)');
+
+    const gate = new PollGate();
+    const p1 = gate.begin();
+    check('first attempt claims a generation', gate.current(p1));
+    // A stream snapshot applies while the attempt is in flight: its late
+    // reply must not overwrite the newer snapshot.
+    gate.invalidate();
+    check('in-flight attempt is superseded by the snapshot',
+        !gate.current(p1));
+    const p2 = gate.begin();
+    check('the reconciliation poll applies', gate.current(p2));
+    check('the superseded attempt stays superseded', !gate.current(p1));
+    // A later successful poll corrects a state the stream never delivered.
+    const p3 = gate.begin();
+    check('later poll supersedes earlier ones',
+        gate.current(p3) && !gate.current(p2));
+    gate.invalidate();
+    const p4 = gate.begin();
+    check('fresh attempt after an idle invalidation',
+        gate.current(p4) && !gate.current(p3));
 
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);
