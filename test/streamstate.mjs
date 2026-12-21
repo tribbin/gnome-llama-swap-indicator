@@ -8,8 +8,9 @@
 // frames captured from a llama-swap server. The timeout wrapper in
 // tools/run-tests.sh is the hard watchdog,
 // as everywhere else (this gjs build has no in-process exit).
-import { splitSse, parseEnvelope, modelStatusInfo, backoffMs,
-         inflightUpdate } from '../extension/js/streamstate.js';
+import { splitSse, parseEnvelope, modelStatusInfo, modelStatusSignature,
+         ModelStatusTracker, backoffMs, inflightUpdate } from '../extension/js/streamstate.js';
+import { runningInfo } from '../extension/js/pollstate.js';
 
 let failures = 0;
 let passes = 0;
@@ -28,14 +29,19 @@ function section(name) {
     print(`\n== ${name} ==`);
 }
 
-// Real frame shapes from the v281 probe.
-const MODEL_STATUS_ENVELOPE = JSON.stringify({
-    type: 'modelStatus',
-    data: JSON.stringify([
+// The modelStatus snapshot array from the v281 probe frame.
+function readySnap() {
+    return [
         { id: 'qwen4', name: 'reliable: Qwen4', state: 'ready',
           context_length: 262144 },
         { id: 'minicpm5', name: 'sprinter: MiniCPM5', state: 'stopped' },
-    ]),
+    ];
+}
+
+// Real frame shapes from the v281 probe.
+const MODEL_STATUS_ENVELOPE = JSON.stringify({
+    type: 'modelStatus',
+    data: JSON.stringify(readySnap()),
 });
 const ENVELOPE_LINE = 'data:' + MODEL_STATUS_ENVELOPE;
 
@@ -113,14 +119,50 @@ async function main() {
     section('modelStatusInfo');
 
     const info = modelStatusInfo(env.data);
-    check('ready wins', info.kind === 'ready' && info.model === 'qwen4',
-        info.kind + '/' + info.model);
+    check('ready snapshot', info !== null && info.kind === 'ready'
+        && info.model === 'qwen4', info.kind + '/' + info.model);
 
     const starting = modelStatusInfo([
         { id: 'a', state: 'starting' },
         { id: 'b', state: 'stopped' },
     ]);
     check('starting -> loading', starting.kind === 'loading' && starting.model === 'a');
+
+    const stopping = modelStatusInfo([
+        { id: 'a', state: 'stopping' },
+        { id: 'b', state: 'stopped' },
+    ]);
+    check('stopping -> unloading', stopping.kind === 'unloading'
+        && stopping.model === 'a');
+
+    // Selection follows /running: the first active model in sorted
+    // model-ID order decides, whatever its state.
+    const firstSorted = modelStatusInfo([
+        { id: 'zeta', state: 'ready' },
+        { id: 'alpha', state: 'starting' },
+    ]);
+    check('first sorted active model wins over a later ready one',
+        firstSorted.kind === 'loading' && firstSorted.model === 'alpha',
+        firstSorted.kind + '/' + firstSorted.model);
+    const runningSorted = runningInfo(JSON.stringify({ running: [
+        { model: 'alpha', state: 'starting' },
+        { model: 'zeta', state: 'ready' },
+    ] }));
+    check('selection agrees with /running',
+        runningSorted !== null && runningSorted.kind === 'loading'
+        && runningSorted.model === 'alpha');
+    const stoppingFirst = modelStatusInfo([
+        { id: 'a', state: 'stopping' },
+        { id: 'b', state: 'ready' },
+    ]);
+    check('stopping first model wins over a ready second',
+        stoppingFirst.kind === 'unloading' && stoppingFirst.model === 'a');
+
+    const peers = modelStatusInfo([
+        { id: 'a', state: 'ready' },
+        { id: 'remote:x', state: '', peerID: 'remote' },
+    ]);
+    check('peer entries ignored', peers.kind === 'ready' && peers.model === 'a');
 
     const stopped = modelStatusInfo([
         { id: 'a', state: 'stopped' },
@@ -129,10 +171,118 @@ async function main() {
     check('all stopped -> idle', stopped.kind === 'idle');
 
     check('empty list -> idle', modelStatusInfo([]).kind === 'idle');
-    check('non-array -> idle', modelStatusInfo(null).kind === 'idle'
-        && modelStatusInfo('junk').kind === 'idle');
+    // Malformed data is rejected, not turned into an authoritative idle.
+    check('non-array -> null', modelStatusInfo(null) === null
+        && modelStatusInfo('junk') === null
+        && modelStatusInfo({ operation: 'snapshot' }) === null);
     check('entries without id do not throw',
         modelStatusInfo([null, 42, { state: 'ready' }]).kind === 'ready');
+
+    section('modelStatusSignature');
+
+    check('stable across identical snapshots',
+        modelStatusSignature(env.data) === modelStatusSignature(env.data));
+    check('uptime does not change it',
+        modelStatusSignature([{ id: 'a', state: 'ready', uptimeMs: 1 }])
+            === modelStatusSignature([{ id: 'a', state: 'ready', uptimeMs: 2 }]));
+    check('loading progress does not change it',
+        modelStatusSignature([{ id: 'a', state: 'starting', loadingProgress: 0.2 }])
+            === modelStatusSignature([{ id: 'a', state: 'starting', loadingProgress: 0.9 }]));
+    check('stopping and stopped differ',
+        modelStatusSignature([{ id: 'a', state: 'stopping' }])
+            !== modelStatusSignature([{ id: 'a', state: 'stopped' }]));
+    check('wire order does not matter',
+        modelStatusSignature([{ id: 'a', state: 'ready' }, { id: 'b', state: 'stopped' }])
+            === modelStatusSignature([{ id: 'b', state: 'stopped' }, { id: 'a', state: 'ready' }]));
+    check('peer churn does not change it',
+        modelStatusSignature([{ id: 'a', state: 'ready' }])
+            === modelStatusSignature([
+                { id: 'a', state: 'ready' },
+                { id: 'remote:x', state: '', peerID: 'remote' },
+            ]));
+    check('malformed -> null', modelStatusSignature(null) === null
+        && modelStatusSignature('x') === null);
+
+    section('ModelStatusTracker');
+
+    // The stopping and stopped events can arrive under a second apart
+    // (0.47 s in a live capture). Both must apply; a kind-and-model
+    // signature collapses them into one idle.
+    const tracker = new ModelStatusTracker();
+    let snap = tracker.accept(readySnap());
+    check('ready snapshot applies', snap !== null && snap.kind === 'ready'
+        && snap.model === 'qwen4');
+    snap = tracker.accept([{ id: 'qwen4', state: 'stopping' }]);
+    check('stopping applies as unloading', snap !== null
+        && snap.kind === 'unloading' && snap.model === 'qwen4');
+    snap = tracker.accept([
+        { id: 'qwen4', state: 'stopped' },
+        { id: 'minicpm5', state: 'stopped' },
+    ]);
+    check('stopped applies as idle', snap !== null && snap.kind === 'idle');
+
+    // A stopping event can be lost entirely.
+    const trackerNoStopping = new ModelStatusTracker();
+    trackerNoStopping.accept(readySnap());
+    snap = trackerNoStopping.accept([{ id: 'qwen4', state: 'stopped' }]);
+    check('stopped without a stopping event applies', snap !== null
+        && snap.kind === 'idle');
+
+    // Progress frames repeat the state; they must not re-apply.
+    const trackerProgress = new ModelStatusTracker();
+    trackerProgress.accept(readySnap());
+    snap = trackerProgress.accept([
+        { id: 'qwen4', state: 'ready', uptimeMs: 9000 },
+        { id: 'minicpm5', state: 'stopped' },
+    ]);
+    check('repeat ready frame does not re-apply', snap === null);
+    snap = trackerProgress.accept([
+        { id: 'qwen4', state: 'starting', loadingProgress: 0.4,
+          loadingMessage: 'loading weights' },
+    ]);
+    check('state change after the repeat applies', snap !== null
+        && snap.kind === 'loading' && snap.model === 'qwen4');
+    snap = trackerProgress.accept([
+        { id: 'qwen4', state: 'starting', loadingProgress: 0.8 },
+    ]);
+    check('loading progress frame does not re-apply', snap === null);
+
+    // A second model unloading while the first stays ready still changes
+    // the signature, so the unload is not hidden by the ready model.
+    const trackerTwoModels = new ModelStatusTracker();
+    snap = trackerTwoModels.accept([
+        { id: 'alpha', state: 'ready' },
+        { id: 'bravo', state: 'stopping' },
+    ]);
+    check('second model unloading applies', snap !== null
+        && snap.kind === 'ready' && snap.model === 'alpha');
+    snap = trackerTwoModels.accept([
+        { id: 'alpha', state: 'ready' },
+        { id: 'bravo', state: 'stopped' },
+    ]);
+    check('its stopped event applies while the first stays ready',
+        snap !== null && snap.kind === 'ready' && snap.model === 'alpha');
+
+    // Malformed payloads are rejected and leave the tracker usable.
+    const trackerMalformed = new ModelStatusTracker();
+    check('null payload rejected', trackerMalformed.accept(null) === null);
+    check('string payload rejected',
+        trackerMalformed.accept('junk') === null);
+    check('object payload rejected',
+        trackerMalformed.accept({ operation: 'snapshot' }) === null);
+    snap = trackerMalformed.accept(readySnap());
+    check('valid snapshot applies after rejects', snap !== null
+        && snap.kind === 'ready');
+
+    // A (re)connect resyncs a fresh snapshot: it applies even when it
+    // matches the last applied signature, because a poll may have
+    // corrected the display to that state in between.
+    const trackerReconnect = new ModelStatusTracker();
+    trackerReconnect.accept(readySnap());
+    trackerReconnect.reset();
+    snap = trackerReconnect.accept(readySnap());
+    check('reconnect initial snapshot applies even when unchanged',
+        snap !== null && snap.kind === 'ready' && snap.model === 'qwen4');
 
     section('backoffMs');
 

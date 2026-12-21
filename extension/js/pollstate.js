@@ -13,22 +13,26 @@
 //                       unreachable
 //   nextStatus(prev, info, nowSec)   the status object, carrying the
 //                       activity tracker
+//   nextStreamStatus(prev, info, nowSec)   the status for one applied
+//                       stream snapshot
 //   statusRows(status, name, live)   the render: name row, status row, icon,
 //                       unloadable, session rows
 //   idleText(lastActive, nowSec)     the "idle (5m)" phrasing
 //   touch(status, nowSec)            a copy with a fresh "now", for the
 //                       no-network repaint
 //   pollIntervalSec(...)             the poll interval decision, as data
+//   PollGate              generation tags arbitrating stream and poll writes
 //
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
 // { kind: 'error', status }, { kind: 'idle' }, { kind: 'loading', model },
+// { kind: 'unloading', model },
 // { kind: 'ready', model, proxy, metrics } (metrics null when unreachable).
 
 // The /running response body to { kind, model, proxy }, or null when it does
 // not parse. An empty or missing running array is idle; the first entry
-// decides loading vs ready. Model and proxy normalise to strings so a
-// malformed entry cannot throw further down the poll chain.
+// decides loading, unloading or ready. Model and proxy normalise to strings
+// so a malformed entry cannot throw further down the poll chain.
 export function runningInfo(body) {
     // Guard before parsing: JSON.parse(null) would coerce to the string
     // "null" and parse, which is not a real response body.
@@ -45,6 +49,8 @@ export function runningInfo(body) {
         return { kind: 'idle' };
     const m = running[0] || {};
     const model = typeof m.model === 'string' ? m.model : '';
+    if (m.state === 'stopping')
+        return { kind: 'unloading', model };
     if (m.state !== 'ready')
         return { kind: 'loading', model };
     const proxy = typeof m.proxy === 'string' ? m.proxy : '';
@@ -177,17 +183,57 @@ export function touch(status, nowSec) {
     return Object.assign({}, status, { now: nowSec });
 }
 
-// The poll interval for one heartbeat tick: 3 s while busy, a 60 s backstop
-// while the event stream is healthy, 30 s during a fail streak, else the
-// configured interval.
-export function pollIntervalSec(busy, streamOk, failStreak, pollSeconds) {
-    if (busy)
+// The status for one applied stream snapshot. The snapshot carries no
+// metrics or proxy: repeating the displayed ready model keeps that
+// model's metrics, busy state and tracker, so a repeat cannot blank live
+// figures; anything else starts fresh under nextStatus's gap rules.
+export function nextStreamStatus(prev, info, nowSec) {
+    const p = prev || {};
+    if (info.kind === 'ready' && p.kind === 'ready'
+            && p.model === info.model)
+        return nextStatus(p, {
+            kind: 'ready', model: info.model, metrics: p.metrics,
+        }, nowSec);
+    return nextStatus(p, info, nowSec);
+}
+
+// The poll interval for one heartbeat tick: 3 s while busy or unloading,
+// a 60 s backstop while the event stream is healthy, 30 s during a fail
+// streak, else the configured interval. The unloading poll covers a
+// stopped event the stream never delivered.
+export function pollIntervalSec(busy, streamOk, failStreak, pollSeconds,
+        unloading) {
+    if (busy || unloading)
         return 3;
     if (streamOk)
         return 60;
     if (failStreak > 0)
         return 30;
     return pollSeconds;
+}
+
+// Generation tags arbitrating stream and poll writes: begin() claims a
+// generation for a new poll attempt, invalidate() supersedes every
+// in-flight attempt, and current() tells a completing callback whether
+// its attempt is still the latest. A superseded attempt's late reply
+// never applies, so an older HTTP result cannot overwrite a newer
+// snapshot.
+export class PollGate {
+    constructor() {
+        this._gen = 0;
+    }
+
+    begin() {
+        return ++this._gen;
+    }
+
+    invalidate() {
+        this._gen++;
+    }
+
+    current(gen) {
+        return gen === this._gen;
+    }
 }
 
 // The idle phrasing for a ready server with no work in flight: bare "idle"
@@ -246,6 +292,10 @@ export function statusRows(status, name, live = null) {
         return rows(nameLine, 'idle', 'idle', false);
     case 'loading':
         return rows(nameLine, 'loading', 'loading', false);
+    case 'unloading':
+        // The five-icon set has no unload state: the transition icon
+        // carries the honest row until an authoritative idle arrives.
+        return rows(nameLine, 'unloading', 'loading', false);
     case 'ready': {
         if (!status.metrics) {
             return rows(nameLine, 'unknown', 'ready', Boolean(model));

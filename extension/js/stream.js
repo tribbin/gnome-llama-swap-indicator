@@ -1,10 +1,10 @@
 // Shell-side server-sent-events connection for one llama-swap server.
 //
-// The design is "the stream is a change detector, the poll is the truth":
-// this module owns one SSE connection to <server>/api/events and turns push
-// events into callbacks; extension.js decides what to re-poll. No rendering
-// or derivation here (streamstate.js for the wire format, pollstate.js for
-// the state machine).
+// The design is stream-first: this module owns one SSE connection to
+// <server>/api/events and turns push events into callbacks; extension.js
+// applies the modelStatus snapshots directly and decides what to re-poll.
+// No rendering or derivation here (streamstate.js for the wire format and
+// snapshot decisions, pollstate.js for the state machine).
 //
 // Lifecycle: the key is re-read on every (re)connect via opts.getKey; any
 // close schedules a reconnect with the streamstate.js backoff (the server's
