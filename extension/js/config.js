@@ -25,6 +25,38 @@ export function urlParses(url) {
     return Soup.Message.new('GET', url) !== null;
 }
 
+// Whether a URL is plain http to a non-loopback host, where the API key
+// and prompts travel unencrypted. Hand-parsed: this GJS build exposes no
+// URL class and no Soup.URI; urlParses flags malformed text separately.
+export function isPlaintextRemote(url) {
+    if (typeof url !== 'string')
+        return false;
+    const m = /^http:\/\/([^/?#]*)/i.exec(url);
+    if (!m)
+        return false;
+    let auth = m[1];
+    // The host is what follows the last @, same as browser URL parsers.
+    const at = auth.lastIndexOf('@');
+    if (at >= 0)
+        auth = auth.slice(at + 1);
+    let host;
+    if (auth.startsWith('[')) {
+        // IPv6 literal: the closing bracket ends the host, so a plain
+        // colon split would cut the address apart.
+        const end = auth.indexOf(']');
+        host = (end < 0) ? auth : auth.slice(1, end);
+    } else {
+        const colon = auth.lastIndexOf(':');
+        host = (colon < 0) ? auth : auth.slice(0, colon);
+    }
+    host = host.toLowerCase();
+    const parts = host.split('.');
+    const loopbackV4 = parts.length === 4 && parts[0] === '127'
+        && parts.slice(1).every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+    return !(host === 'localhost' || loopbackV4
+        || host === '::1' || host.endsWith('.localhost'));
+}
+
 export const DEFAULTS = {
     servers: [],
     pollSeconds: 5,

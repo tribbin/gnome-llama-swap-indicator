@@ -6,7 +6,8 @@
 // persist, which the debounce checks rely on. Pure helpers are re-exported
 // from the real module; the real store has its own coverage in test/test.mjs.
 
-import { normalizeEntry, displayName, urlParses } from '../extension/js/config.js';
+import { normalizeEntry, displayName, urlParses,
+         isPlaintextRemote } from '../extension/js/config.js';
 
 function clone(v) {
     return JSON.parse(JSON.stringify(v));
@@ -52,4 +53,4 @@ export function onChange(_extensionPath, _cb) {
     return () => {};
 }
 
-export { normalizeEntry, displayName, urlParses };
+export { normalizeEntry, displayName, urlParses, isPlaintextRemote };

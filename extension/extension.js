@@ -19,7 +19,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
-import { readConfig, onChange, displayName, urlParses,
+import { readConfig, onChange, displayName, urlParses, isPlaintextRemote,
          dispose as disposeConfig } from './js/config.js';
 import { getKey, invalidate } from './js/keyring.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
@@ -144,10 +144,35 @@ class ServerIndicator {
         // only inherit, and the theme's own rule on the label would beat it.
         this._nameItem.label.style = 'font-weight: bold;';
         this._statusItem = this._makeDataRow('');
-        this._statusItem.style = this._dataRowStyle + ' margin-bottom: 6px;';
+        this._warningItem = null;
+        if (isPlaintextRemote(this._serverUrl)) {
+            this._warningItem = new PopupMenu.PopupBaseMenuItem(this._readOnly);
+            this._warningItem.track_hover = false;
+            this._warningItem.style = this._dataRowStyle
+                + ' margin-bottom: 6px; color: #cd9309;';
+            const badge = new St.BoxLayout({
+                x_expand: true,
+                x_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 4px;',
+            });
+            badge.add_child(new St.Icon({
+                icon_name: 'dialog-warning-symbolic',
+                icon_size: 14,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            badge.add_child(new St.Label({
+                text: 'Unencrypted',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            this._warningItem.add_child(badge);
+        }
+        this._statusItem.style = this._dataRowStyle
+            + (this._warningItem ? '' : ' margin-bottom: 6px;');
 
         menu.addMenuItem(this._nameItem);
         menu.addMenuItem(this._statusItem);
+        if (this._warningItem)
+            menu.addMenuItem(this._warningItem);
 
         this._sep1 = new PopupMenu.PopupSeparatorMenuItem();
         menu.addMenuItem(this._sep1);
@@ -305,6 +330,10 @@ class ServerIndicator {
         }
         this._settings = null;
         this._settingsId = null;
+        if (this._warningItem) {
+            this._warningItem.destroy();
+            this._warningItem = null;
+        }
         if (this._statusItem) {
             this._statusItem.destroy();
             this._statusItem = null;
@@ -835,8 +864,9 @@ class ServerIndicator {
         return item;
     }
 
-    // One row per parallel session below the status row, which is hidden
-    // while they are shown (its joined text serves the tooltip only).
+    // One row per parallel session below the status row, ahead of the
+    // optional warning. The status row is hidden while they are shown
+    // (its joined text serves the tooltip only).
     // Positions verified against the gnome-48.7 popupMenu.js source.
     _syncSessionRows(list) {
         const want = list || [];
@@ -854,7 +884,8 @@ class ServerIndicator {
         });
         this._statusItem.actor.visible = want.length === 0;
         this._sessionItems.forEach((item, i) => {
-            item.style = this._dataRowStyle + (i === want.length - 1
+            item.style = this._dataRowStyle + (!this._warningItem
+                && i === want.length - 1
                 ? ' margin-bottom: 6px;' : '');
         });
     }

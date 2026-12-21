@@ -4,12 +4,13 @@
 // keys through keyring.js (Secret Service).
 //
 // The Servers group is a list editor: one expander row per server (name, URL
-// with inline validation, API key, optional sharing commands, enabled switch,
-// drag handle, delete button), with "Add server" as the last item. Structural
-// changes write the whole list to the `servers` dconf key immediately; field
-// edits are debounced (400 ms) with a flush on window close, so typing does
-// not rebuild the panel on every keystroke. The shell picks the writes up
-// through its config onChange hook.
+// with inline validation and a plaintext-HTTP warning badge, API key,
+// optional sharing commands, enabled switch, drag handle, delete button),
+// with "Add server" as the last item. Structural changes write the whole
+// list to the `servers` dconf key immediately; field edits are debounced
+// (400 ms) with a flush on window close, so typing does not rebuild the
+// panel on every keystroke. The shell picks the writes up through its
+// config onChange hook.
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
@@ -17,7 +18,7 @@ import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
-         bumpKeyGeneration } from './js/config.js';
+         isPlaintextRemote, bumpKeyGeneration } from './js/config.js';
 import { getKey, setKey, clearKey } from './js/keyring.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
@@ -38,6 +39,8 @@ export function computeReorder(list, fromIndex, toIndex, insertBefore) {
 // The drop-hint CSS is display-global, so register it only once even if the
 // dialog is filled more than once in the same process.
 let dropHintCssAdded = false;
+// Same for the plaintext-warning tint.
+let warnTintCssAdded = false;
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -149,6 +152,15 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
             dropHintCssAdded = true;
         }
+        if (!warnTintCssAdded) {
+            const warnTintCss = new Gtk.CssProvider();
+            warnTintCss.load_from_string(
+                '.plaintext-warning { color: #cd9309; }');
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), warnTintCss,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+            warnTintCssAdded = true;
+        }
 
         const setDropHint = (row, y) => {
             const h = row.get_height() || 1;
@@ -214,6 +226,21 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             handle.add_controller(drag);
             row.add_prefix(handle);
 
+            // Adw places the last suffix closest to the title. Keep this
+            // after the switch and trash so neither control is displaced.
+            const warnBadge = new Gtk.Box({
+                spacing: 4,
+                valign: Gtk.Align.CENTER,
+                tooltip_text: 'Plain HTTP sends the API key and prompts '
+                    + 'unencrypted.',
+            });
+            warnBadge.append(new Gtk.Image({
+                icon_name: 'dialog-warning-symbolic',
+            }));
+            warnBadge.append(new Gtk.Label({ label: 'Unencrypted' }));
+            warnBadge.add_css_class('plaintext-warning');
+            warnBadge.set_visible(isPlaintextRemote(entry.url));
+
             // Drop target for reordering: dropping onto this row moves the
             // dragged server to before (top half) or after (bottom half) it.
             // set_gtypes is load-bearing, not cosmetic: with no formats set
@@ -263,6 +290,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             deleteBtn.add_css_class('flat');
             deleteBtn.connect('clicked', () => remove(index));
             row.add_suffix(deleteBtn);
+            row.add_suffix(warnBadge);
 
             // The row header and subtitle mirror the name and URL. The list
             // is not re-rendered mid-edit (that would rebuild the row and
@@ -286,6 +314,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 const text = urlRow.get_text();
                 entry.url = text;
                 refreshHeader();
+                warnBadge.set_visible(isPlaintextRemote(text));
                 // inline validation: error styling when the text is present
                 // but libsoup cannot parse it
                 if (text !== '' && !urlParses(text))
