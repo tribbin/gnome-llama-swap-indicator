@@ -26,6 +26,23 @@ jobs:
             dbus \
             gnome-keyring
 
+      - name: Check the compiled schema matches the XML
+        # gschemas.compiled is committed for direct directory installs, but
+        # nothing checked it against the XML: an edited XML without a
+        # recompile ships a stale binary to those installs. The zip path is
+        # safe; the installer compiles the bundled XML fresh. The compiled
+        # format stores only keys, types, ranges and defaults, so a
+        # prose-only XML edit cannot trip this check.
+        run: |
+          tmp=$(mktemp -d)
+          cp extension/schemas/*.gschema.xml "$tmp/"
+          glib-compile-schemas --strict "$tmp"
+          if ! cmp -s "$tmp/gschemas.compiled" extension/schemas/gschemas.compiled; then
+            echo "extension/schemas/gschemas.compiled is stale;"
+            echo "run tools/compile-schemas.sh and commit the result."
+            exit 1
+          fi
+
       - name: Run test harnesses
         # xvfb-run gives prefs a display. The backend harness starts its own
         # private bus, HOME, runtime directory and keyring via run-tests.sh.

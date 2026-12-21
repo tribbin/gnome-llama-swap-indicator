@@ -103,7 +103,7 @@ async function main() {
     check('normalizeEntry generates an id', typeof e1.id === 'string' && e1.id.length > 0);
     check('normalizeEntry defaults keySlot to id', e1.keySlot === e1.id);
     check('normalizeEntry defaults enabled true', e1.enabled === true);
-    check('normalizeEntry defaults notify false', e1.notify === false);
+    check('normalizeEntry omits the dead notify field', !('notify' in e1));
     const e2 = normalizeEntry({ id: 'fixed', keySlot: 'api-key', url: 'http://y' });
     check('normalizeEntry keeps a given id', e2.id === 'fixed');
     check('normalizeEntry keeps a given keySlot', e2.keySlot === 'api-key');
@@ -117,7 +117,16 @@ async function main() {
     section('config.js (GSettings/dconf) round-trip');
 
     // Snapshot the live config so the tests can write and restore it.
+    // First read against the pristine dconf of this run: a fresh install
+    // starts with the pre-configured default entry so the extension
+    // works with a default llama-swap setup, no API key needed.
     const snapshot = readConfig(EXT_PATH);
+    check('fresh install has the default server',
+        snapshot.servers.length === 1 &&
+        snapshot.servers[0].url === 'http://127.0.0.1:8080' &&
+        snapshot.servers[0].enabled === true,
+        `got ${snapshot.servers.length}: ` +
+        snapshot.servers.map(s => `${s.url} enabled=${s.enabled}`).join(', '));
     try {
         const testServers = [
             normalizeEntry({ id: 'test-a', name: 'A', url: 'http://a:9001' }),

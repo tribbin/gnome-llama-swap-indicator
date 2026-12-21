@@ -23,7 +23,7 @@
       <summary>Configured llama-swap servers</summary>
       <description>
         JSON array of server entries. Each entry has id, name, url, enabled,
-        notify, keySlot and optional shareStatus/shareStop/shareStart commands.
+        keySlot and optional shareStatus/shareStop/shareStart commands.
         Empty means "not configured yet"; the first read migrates a legacy
         server-url into a single entry. Managed by the prefs server list.
       </description>
