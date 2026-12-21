@@ -22,7 +22,8 @@ import { getKey, setKey, clearKey, hasKey, invalidate, cacheFresh,
          setLookupForTest, READ_TIMEOUT_MS } from '../extension/js/keyring.js';
 import { parseShareState, sharePlan, shareRowText, shareClickAction,
          shareToggleAvailable, shareStatusAsync, shareRun,
-         expandArgv } from '../extension/js/sharing.js';
+         expandArgv, SHARE_STATUS_TIMEOUT_MS,
+         setStatusTimeoutForTest } from '../extension/js/sharing.js';
 
 // The extension directory, resolved relative to this test file (gjs in this
 // build does not expose the URL constructor, so parse the file:// URL by hand).
@@ -477,6 +478,53 @@ async function main() {
     await asyncOp('shareStatusAsync no status -> null', (finish) => {
         shareStatusAsync({ shareStop: 'x' }, (r) => {
             check('no status command -> null', r === null, String(r));
+            finish(true);
+        });
+    });
+
+    // The timeout path: a hanging status command answers unknown promptly
+    // instead of wedging the pending guard, and its process is killed so it
+    // cannot accumulate across the 30 s refreshes. The command records its
+    // own pid and execs sleep, so the recorded pid is the process the read
+    // spawns and force-exits.
+    const pidFile = GLib.build_filenamev([GLib.get_home_dir(), 'theme4-hang-pid']);
+    setStatusTimeoutForTest(500);
+    try {
+        const started = Date.now();
+        await asyncOp('shareStatusAsync hanging command -> unknown promptly', (finish) => {
+            shareStatusAsync(
+                { shareStatus: `sh -c 'echo $$ > ${pidFile}; exec sleep 30'` },
+                (r) => {
+                    const ms = Date.now() - started;
+                    check('hang answers unknown', Boolean(r) && r.state === null,
+                        r ? JSON.stringify(r) : 'null');
+                    check('hang answers well before the command ends', ms < 5000,
+                        `${ms} ms`);
+                    finish(true);
+                });
+        });
+        await asyncOp('the hung status process is killed', (finish) => {
+            // Give force_exit a moment; the kill shows as the process
+            // entry disappearing from /proc.
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+                let pid = null;
+                const [ok, bytes] = GLib.file_get_contents(pidFile);
+                if (ok && bytes)
+                    pid = String.fromCharCode.apply(null, bytes).trim();
+                check('hung process gone', Boolean(pid) &&
+                    !GLib.file_test('/proc/' + pid, GLib.FileTest.EXISTS),
+                    'pid ' + pid);
+                finish(true);
+            });
+            return false;
+        });
+    } finally {
+        setStatusTimeoutForTest(SHARE_STATUS_TIMEOUT_MS);
+    }
+    await asyncOp('shareStatusAsync works after a timeout', (finish) => {
+        shareStatusAsync({ shareStatus: 'echo allowed' }, (r) => {
+            check('read after timeout still works', Boolean(r) && r.state === 'on',
+                r ? JSON.stringify(r) : 'null');
             finish(true);
         });
     });

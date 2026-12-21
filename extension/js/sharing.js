@@ -97,9 +97,22 @@ export function shareToggleAvailable(plan, state) {
     return false;
 }
 
+// Bound on a status command: a script that hangs (a lock, a network call)
+// must not wedge the sharing row for the session. Longer than the keyring's
+// 3 s read timeout because shell scripts can be slower; short enough that a
+// hung script cannot freeze the row for long.
+export const SHARE_STATUS_TIMEOUT_MS = 10000;
+let _statusTimeoutMs = SHARE_STATUS_TIMEOUT_MS;
+
+// Test hook: shrink the timeout so the hang path runs without a long sleep.
+export function setStatusTimeoutForTest(ms) {
+    _statusTimeoutMs = ms;
+}
+
 // Run a command line, capture stdout and the exit status, call cb with
 // { stdout, exitStatus } or { error }. A missing/non-executable command is
-// reported through cb, not thrown.
+// reported through cb, not thrown. A command that outlasts the status
+// timeout is answered with an error and its process is killed.
 function runCommand(cmdline, cb) {
     const parsed = GLib.shell_parse_argv(cmdline);
     const argv = expandArgv(parsed[1]);
@@ -115,6 +128,33 @@ function runCommand(cmdline, cb) {
         cb({ error: e.message });
         return;
     }
+    // First answer wins: the timeout, the command's output or a spawn-time
+    // error; the rest drop, the keyring readMap pattern.
+    let settled = false;
+    let timerId = null;
+    const answer = r => {
+        if (settled)
+            return;
+        settled = true;
+        if (timerId) {
+            GLib.source_remove(timerId);
+            timerId = null;
+        }
+        cb(r);
+    };
+    timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, _statusTimeoutMs, () => {
+        timerId = null;
+        // Kill the hung process so it cannot accumulate across the 30 s
+        // refreshes. force_exit on a process that has just exited is a
+        // no-op; the catch only covers that race.
+        try {
+            proc.force_exit();
+        } catch (e) {
+            // already gone
+        }
+        answer({ error: 'timed out' });
+        return false;
+    });
     // communicate_utf8_async argument count differs across GJS versions:
     // (cancellable, user_data, cb) here, (cancellable, cb) on older bindings.
     const onDone = (p, res) => {
@@ -122,10 +162,9 @@ function runCommand(cmdline, cb) {
         try {
             stdout = p.communicate_utf8_finish(res)[1] || '';
         } catch (e) {
-            cb({ error: e.message });
+            answer({ error: e.message });
             return;
         }
-        const finish = exitStatus => cb({ stdout, exitStatus });
         // communicate_utf8_finish reads to EOF but the process may not be
         // reaped yet; wait so get_exit_status() is valid.
         try {
@@ -137,10 +176,10 @@ function runCommand(cmdline, cb) {
                 } catch (e) {
                     // leave -1
                 }
-                finish(exitStatus);
+                answer({ stdout, exitStatus });
             });
         } catch (e) {
-            finish(-1);
+            answer({ stdout, exitStatus: -1 });
         }
     };
     try {
