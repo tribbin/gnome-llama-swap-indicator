@@ -16,7 +16,8 @@
 // runtime; the prefs dialog is covered headlessly by prefs-headless.mjs.
 import GLib from 'gi://GLib';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
-         bumpKeyGeneration, onChange } from '../extension/js/config.js';
+         bumpKeyGeneration, onChange, readReportedProxyHosts,
+         writeReportedProxyHosts } from '../extension/js/config.js';
 import { getKey, setKey, clearKey, hasKey, invalidate, cacheFresh,
          setCacheTtlForTest, CACHE_TTL_MS, setReadTimeoutForTest,
          setLookupForTest, READ_TIMEOUT_MS } from '../extension/js/keyring.js';
@@ -127,6 +128,12 @@ async function main() {
         snapshot.servers[0].enabled === true,
         `got ${snapshot.servers.length}: ` +
         snapshot.servers.map(s => `${s.url} enabled=${s.enabled}`).join(', '));
+    check('fresh install has empty trust state',
+        Array.isArray(snapshot.trustedHosts) && snapshot.trustedHosts.length === 0
+        && typeof snapshot.reportedProxyHosts === 'object'
+        && Object.keys(snapshot.reportedProxyHosts).length === 0,
+        `trustedHosts=${JSON.stringify(snapshot.trustedHosts)} ` +
+        `reportedProxyHosts=${JSON.stringify(snapshot.reportedProxyHosts)}`);
     try {
         const testServers = [
             normalizeEntry({ id: 'test-a', name: 'A', url: 'http://a:9001' }),
@@ -175,12 +182,57 @@ async function main() {
                     return false;
                 });
             });
+
+        // The trusted-route gate's two dconf keys: the user-approved host
+        // list and the shell's reported-proxy observation cache.
+        writeConfig(EXT_PATH, {
+            trustedHosts: ['trusted.example', 'Mixed.Case.Example'],
+            reportedProxyHosts: {
+                'entry-a': 'proxy.example',
+                'entry-b': 'other.example',
+            },
+        });
+        const trustCfg = readConfig(EXT_PATH);
+        check('trustedHosts round-trips',
+            JSON.stringify(trustCfg.trustedHosts) ===
+                JSON.stringify(['trusted.example', 'Mixed.Case.Example']),
+            JSON.stringify(trustCfg.trustedHosts));
+        check('reportedProxyHosts round-trips',
+            trustCfg.reportedProxyHosts['entry-a'] === 'proxy.example'
+            && trustCfg.reportedProxyHosts['entry-b'] === 'other.example',
+            JSON.stringify(trustCfg.reportedProxyHosts));
+
+        await asyncOp('trusted-hosts write fires onChange with trusted-hosts',
+            (finish) => {
+                let gotKey = null;
+                const unsub = onChange(EXT_PATH, (cfg, key) => { gotKey = key; });
+                writeConfig(EXT_PATH, { trustedHosts: [] });
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+                    unsub();
+                    check('onChange fired with trusted-hosts',
+                        gotKey === 'trusted-hosts', `got ${gotKey}`);
+                    finish(true);
+                    return false;
+                });
+            });
+
+        // The shell-facing cache helpers: a read-modify-write of the map.
+        const proxyMap = readReportedProxyHosts(EXT_PATH);
+        delete proxyMap['entry-a'];
+        writeReportedProxyHosts(EXT_PATH, proxyMap);
+        const proxyAfter = readReportedProxyHosts(EXT_PATH);
+        check('proxy cache helpers remove one entry',
+            !('entry-a' in proxyAfter)
+            && proxyAfter['entry-b'] === 'other.example',
+            JSON.stringify(proxyAfter));
     } finally {
         // Restore the live config whatever happened above.
         writeConfig(EXT_PATH, {
             servers: snapshot.servers,
             pollSeconds: snapshot.pollSeconds,
             keyGeneration: snapshot.keyGeneration,
+            trustedHosts: snapshot.trustedHosts,
+            reportedProxyHosts: snapshot.reportedProxyHosts,
         });
     }
     const restored = readConfig(EXT_PATH);

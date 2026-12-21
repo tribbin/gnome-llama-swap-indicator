@@ -12,9 +12,14 @@
 // `server-url` migrates lazily on the first read into a one-entry list; the
 // migration persists so the generated entry id (the keyring slot) is stable
 // across reads and processes.
+//
+// Two trust keys back the plaintext-route gate (js/trust.js): `trusted-hosts`
+// is the user-approved host list, and `reported-proxy-hosts` is the shell's
+// observation cache of untrusted proxy hosts it skipped.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
+import { hostFromUrl, isLoopbackHost } from './trust.js';
 
 const SCHEMA_ID = 'org.gnome.shell.extensions.llama-swap-indicator';
 
@@ -25,46 +30,34 @@ export function urlParses(url) {
     return Soup.Message.new('GET', url) !== null;
 }
 
-// Whether a URL is plain http to a non-loopback host, where the API key
-// and prompts travel unencrypted. Hand-parsed: this GJS build exposes no
-// URL class and no Soup.URI; urlParses flags malformed text separately.
+// Whether a URL is plain http to a non-loopback host, where traffic travels
+// unencrypted. The host parse lives in trust.js so the warning badge, the
+// block gate and the trusted list cannot diverge; urlParses flags malformed
+// text separately.
 export function isPlaintextRemote(url) {
-    if (typeof url !== 'string')
+    if (typeof url !== 'string' || !/^http:\/\//i.test(url))
         return false;
-    const m = /^http:\/\/([^/?#]*)/i.exec(url);
-    if (!m)
-        return false;
-    let auth = m[1];
-    // The host is what follows the last @, same as browser URL parsers.
-    const at = auth.lastIndexOf('@');
-    if (at >= 0)
-        auth = auth.slice(at + 1);
-    let host;
-    if (auth.startsWith('[')) {
-        // IPv6 literal: the closing bracket ends the host, so a plain
-        // colon split would cut the address apart.
-        const end = auth.indexOf(']');
-        host = (end < 0) ? auth : auth.slice(1, end);
-    } else {
-        const colon = auth.lastIndexOf(':');
-        host = (colon < 0) ? auth : auth.slice(0, colon);
-    }
-    host = host.toLowerCase();
-    const parts = host.split('.');
-    const loopbackV4 = parts.length === 4 && parts[0] === '127'
-        && parts.slice(1).every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255);
-    return !(host === 'localhost' || loopbackV4
-        || host === '::1' || host.endsWith('.localhost'));
+    const host = hostFromUrl(url);
+    return host !== null && !isLoopbackHost(host);
 }
 
 export const DEFAULTS = {
     servers: [],
     pollSeconds: 5,
     keyGeneration: 0,
+    trustedHosts: [],
+    reportedProxyHosts: {},
 };
 
+// Fresh instances: a shared array or object from DEFAULTS would be mutated
+// through one caller's config and leak into the next read.
 function safeDefaults() {
-    return { ...DEFAULTS, servers: [] };
+    return {
+        ...DEFAULTS,
+        servers: [],
+        trustedHosts: [],
+        reportedProxyHosts: {},
+    };
 }
 
 let _settings = null;
@@ -163,6 +156,25 @@ function parseServers(raw) {
     }
 }
 
+// A GSettings string array to a clean string list; malformed entries read as
+// absent so one bad value cannot wedge the trusted list.
+function stringList(v) {
+    return Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
+}
+
+// The reported-proxy map (JSON object entryId -> host). Anything that is not
+// a JSON object reads as empty: a corrupt cache must not wedge the prefs.
+function parseProxyMap(raw) {
+    if (typeof raw !== 'string' || raw.trim() === '')
+        return {};
+    try {
+        const m = JSON.parse(raw);
+        return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+    } catch (e) {
+        return {};
+    }
+}
+
 // ---- GSettings store -----------------------------------------------------
 
 function readSettingsConfig(extensionPath) {
@@ -199,6 +211,8 @@ function readSettingsConfig(extensionPath) {
         servers,
         pollSeconds: s.get_int('poll-seconds'),
         keyGeneration: s.get_int('key-generation'),
+        trustedHosts: stringList(s.get_strv('trusted-hosts')),
+        reportedProxyHosts: parseProxyMap(s.get_string('reported-proxy-hosts')),
     };
 }
 
@@ -222,8 +236,8 @@ export function readConfig(extensionPath) {
 }
 
 // Write a patch of fields. `servers` replaces the whole list (entries are
-// normalised on the way in); pollSeconds and keyGeneration are single
-// values. Returns the resulting config.
+// normalised on the way in); pollSeconds, keyGeneration, trustedHosts and
+// reportedProxyHosts are single values. Returns the resulting config.
 export function writeConfig(extensionPath, patch) {
     if (extensionPath) {
         const s = loadSettings(extensionPath);
@@ -236,6 +250,11 @@ export function writeConfig(extensionPath, patch) {
                     s.set_int('poll-seconds', patch.pollSeconds);
                 if ('keyGeneration' in patch)
                     s.set_int('key-generation', patch.keyGeneration);
+                if ('trustedHosts' in patch)
+                    s.set_strv('trusted-hosts', patch.trustedHosts);
+                if ('reportedProxyHosts' in patch)
+                    s.set_string('reported-proxy-hosts',
+                        JSON.stringify(patch.reportedProxyHosts));
             } catch (e) {
                 logError(e, 'llama-swap-indicator config write');
             }
@@ -263,9 +282,46 @@ export function bumpKeyGeneration(extensionPath) {
     }
 }
 
+// The reported-proxy observation cache: a JSON map entryId -> host the shell
+// records when it skips an untrusted plaintext proxy host, read by the prefs
+// to render the proxy approval row. Best-effort cache, not user config; the
+// shell read-modify-writes one entry at a time, prefs clears entries. Any
+// failure reads as an empty map.
+export function readReportedProxyHosts(extensionPath) {
+    if (extensionPath) {
+        const s = loadSettings(extensionPath);
+        if (s) {
+            try {
+                return parseProxyMap(s.get_string('reported-proxy-hosts'));
+            } catch (e) {
+                logError(e, 'llama-swap-indicator: proxy cache read failed');
+            }
+        }
+    }
+    return {};
+}
+
+export function writeReportedProxyHosts(extensionPath, map) {
+    if (extensionPath) {
+        const s = loadSettings(extensionPath);
+        if (s) {
+            try {
+                s.set_string('reported-proxy-hosts', JSON.stringify(map));
+                return;
+            } catch (e) {
+                logError(e,
+                    'llama-swap-indicator: proxy cache write failed');
+            }
+        }
+    }
+}
+
 // Subscribe to config changes. cb receives the new config and the GSettings
 // key that changed (so the shell can tell an API key bump from a structural
 // edit). Returns an unsubscribe function (no-op when GSettings is unavailable).
+//
+// reported-proxy-hosts is deliberately not watched: the shell writes it as
+// part of its own polling, and a rebuild per write would be a feedback loop.
 export function onChange(extensionPath, cb) {
     if (!extensionPath)
         return () => {};
@@ -273,7 +329,8 @@ export function onChange(extensionPath, cb) {
     if (!s)
         return () => {};
     const ids = [];
-    for (const key of ['servers', 'poll-seconds', 'key-generation']) {
+    for (const key of ['servers', 'poll-seconds', 'key-generation',
+            'trusted-hosts']) {
         ids.push(s.connect(`changed::${key}`,
             () => cb(readConfig(extensionPath), key)));
     }
