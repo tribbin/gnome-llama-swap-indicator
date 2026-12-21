@@ -24,8 +24,8 @@ import { readConfig, onChange, displayName, urlParses,
 import { getKey, invalidate } from './js/keyring.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
-import { runningInfo, metricsInfo, nextStatus, statusRows, touch,
-         pollIntervalSec } from './js/pollstate.js';
+import { runningInfo, httpStatusInfo, metricsInfo, nextStatus, statusRows,
+         touch, pollIntervalSec } from './js/pollstate.js';
 import { modelStatusInfo, inflightUpdate } from './js/streamstate.js';
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
@@ -548,15 +548,20 @@ class ServerIndicator {
                     this._apply({ kind: 'down', url });
                     return;
                 }
-                if (status === 401 || status === 403) {
-                    // The key may have been replaced in the prefs process
-                    // since this one cached it; drop this slot's cache so the
-                    // next poll re-reads it and recovers without a toggle.
-                    invalidate(this._entry.keySlot);
-                    this._apply({ kind: 'auth' });
+                const statusInfo = httpStatusInfo(status);
+                if (statusInfo) {
+                    if (statusInfo.kind === 'auth') {
+                        // The key may have been replaced in the prefs process
+                        // since this one cached it; drop this slot's cache so
+                        // the next poll re-reads it and recovers without a
+                        // toggle.
+                        invalidate(this._entry.keySlot);
+                    }
+                    this._apply(statusInfo);
                     return;
                 }
-                // An unparseable body reads as idle, as it always has.
+                // A 2xx body decides; an unparseable body reads as idle, as
+                // it always has.
                 let info = runningInfo(body) || { kind: 'idle' };
                 if (info.kind !== 'ready') {
                     this._apply(info);
@@ -793,10 +798,10 @@ class ServerIndicator {
     _rows(rows) {
         if (this._stopped)
             return;
-        // every widget value below is a function of these strings, so an
-        // unchanged signature means nothing to redraw
-        const sig = [rows.nameLine, rows.statusLine,
-            (rows.sessionRows || []).join('|')].join('|');
+        // Serialize the whole rows object: every field, present and future,
+        // participates in the skip, so a new field cannot silently fail to
+        // redraw. The rows are plain data; serialization is deterministic.
+        const sig = JSON.stringify(rows);
         if (sig === this._sig)
             return;
         this._sig = sig;
