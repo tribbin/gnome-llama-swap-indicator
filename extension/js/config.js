@@ -173,9 +173,10 @@ function readSettingsConfig(extensionPath) {
     let dirty = false;
     if (!raw) {
         // Lazy migration: an empty servers key plus a legacy server-url
-        // (the schema default is non-empty, so a fresh install migrates too)
-        // gives the pre-multiserver single-server behaviour. Persist so the
-        // generated id is stable.
+        // gives the pre-multiserver single-server behaviour. The schema
+        // default is the vanilla llama-swap URL, so a fresh install starts
+        // with one pre-configured default entry and works out of the box.
+        // Persist so the generated id is stable.
         const legacyUrl = s.get_string('server-url');
         raw = legacyUrl ? [legacyEntry(legacyUrl)] : [];
         if (legacyUrl)
