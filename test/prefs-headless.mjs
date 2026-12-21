@@ -19,15 +19,19 @@
 //   - each row's DragSource prepare handler runs and returns a GValue (a real
 //     drag cannot be simulated headlessly, but the handler body can).
 //   - the "Add server" button adds a row, and a row's delete button removes
-//     one, via simulated clicks, observed through the stub store.
+//     one, via simulated clicks, observed through the stub store; deleting
+//     clears the server's keyring slot.
 //   - the persist debounce: a field edit does not persist until the
 //     debounce pause, and a window close flushes pending field and API
 //     key writes.
+//   - isPlaintextRemote on hand-checked cases, and the row's plaintext
+//     warning badge following the URL field.
 import Gtk from 'gi://Gtk';
 import Adw from 'gi://Adw';
 import GLib from 'gi://GLib';
 import { readConfig, bumps } from './config-stub.mjs';
 import { writes as keyringWrites } from './keyring-stub.mjs';
+import { isPlaintextRemote } from '../extension/js/config.js';
 
 const _url = import.meta.url.replace(/^file:\/\//, '');
 const HERE = GLib.path_get_dirname(_url);            // test/
@@ -135,14 +139,20 @@ async function main() {
             entryRows.push(this);
         return origEntryConnect.call(this, signal, handler);
     };
-    // Record every Adw.ExpanderRow that adds a prefix widget: buildServerRow
-    // calls add_prefix exactly once per server row, which is the only way to
-    // reach the rows in GJS (Adw containers expose no child access).
+    // Record header widgets through add_prefix/add_suffix: Adw containers
+    // do not expose their contents directly in GJS.
     const expanderRows = [];
+    const suffixes = [];
     const origAddPrefix = Adw.ExpanderRow.prototype.add_prefix;
     Adw.ExpanderRow.prototype.add_prefix = function (widget) {
-        expanderRows.push(this);
+        if (!expanderRows.includes(this))
+            expanderRows.push(this);
         return origAddPrefix.call(this, widget);
+    };
+    const origAddSuffix = Adw.ExpanderRow.prototype.add_suffix;
+    Adw.ExpanderRow.prototype.add_suffix = function (widget) {
+        suffixes.push({ row: this, widget });
+        return origAddSuffix.call(this, widget);
     };
     // Record every widget added to an ExpanderRow, so the sharing section
     // intro row (an Adw.ActionRow among the EntryRows) can be checked.
@@ -157,6 +167,34 @@ async function main() {
         const mod = await import('./prefs-under-test.mjs');
         const computeReorder = mod.computeReorder;
         const PrefsClass = mod.default;
+
+        section('isPlaintextRemote (pure)');
+        const plaintextCases = [
+            ['http://example.com/', true],
+            ['http://example.com:8080/p?q=1#f', true],
+            ['HTTP://EXAMPLE.COM/', true],
+            ['http://u:p@remote.example.com/', true],
+            ['http://127.0.0.5/', false],
+            ['http://127.255.255.254:8080/', false],
+            ['http://127.255.255.255/', false],
+            ['http://127.0.0.5.example.com/', true],
+            ['http://127.256.0.1/', true],
+            ['http://128.0.0.1/', true],
+            ['http://[2001:db8::1]:8080/', true],
+            ['http://localhost:8080/', false],
+            ['http://LocalHost/', false],
+            ['http://u@localhost/', false],
+            ['http://sub.localhost/', false],
+            ['http://127.0.0.1:9000/', false],
+            ['http://[::1]:9000/x', false],
+            ['https://example.com/', false],
+            ['ws://example.com/', false],
+            ['not a url', false],
+            ['', false],
+        ];
+        for (const [u, want] of plaintextCases)
+            check(`isPlaintextRemote(${JSON.stringify(u)}) is ${want}`,
+                isPlaintextRemote(u) === want);
 
         section('build');
         let threw = null;
@@ -261,7 +299,8 @@ async function main() {
             `before ${beforeAdd}, after ${afterAdd}`);
 
         section('delete button');
-        const beforeDel = readConfig(EXT).servers.length;
+        const beforeList = readConfig(EXT).servers;
+        const beforeDel = beforeList.length;
         // After the add re-render the live rows are the newest; take the most
         // recently recorded delete button so we click a live one, not a stale.
         const delBtn = buttons
@@ -278,9 +317,18 @@ async function main() {
         }
         check('delete click does not throw', delThrew === null,
             delThrew ? delThrew.message : '');
-        const afterDel = readConfig(EXT).servers.length;
-        check('delete click removes one server', afterDel === beforeDel - 1,
-            `before ${beforeDel}, after ${afterDel}`);
+        const afterDel = readConfig(EXT).servers;
+        check('delete click removes one server',
+            afterDel.length === beforeDel - 1,
+            `before ${beforeDel}, after ${afterDel.length}`);
+        // Deleting a server must clear its keyring entry: nothing else ever
+        // removes one, and a re-added server gets a fresh id and slot, so
+        // the key would otherwise stay stored forever.
+        const gone = beforeList.find(e => !afterDel.some(a => a.id === e.id));
+        check('deleted server clears its keyring slot',
+            Boolean(gone)
+            && keyringWrites.some(w => w.cleared && w.slot === gone.keySlot),
+            JSON.stringify(keyringWrites.filter(w => w.cleared)));
 
         section('field-edit debounce');
         // The most recent Name row belongs to the last render, i.e. to the
@@ -315,6 +363,48 @@ async function main() {
         check('row subtitle follows the URL field',
             expander.get_subtitle() === 'http://header-test.invalid:1/',
             expander.get_subtitle());
+
+        section('plaintext warning badge');
+        const badge = suffixes
+            .filter(p => p.row === expander
+                && p.widget.has_css_class('plaintext-warning'))
+            .map(p => p.widget)[0];
+        check('warning badge present in the row header', Boolean(badge));
+        const rowSuffixes = suffixes.filter(p => p.row === expander)
+            .map(p => p.widget);
+        check('badge follows switch and trash as a suffix',
+            rowSuffixes.length === 3 && rowSuffixes[2] === badge);
+        check('badge sits between title and trash',
+            Boolean(badge) && badge.get_next_sibling() === rowSuffixes[1]);
+        // The label states the exposure without a hover.
+        const badgeLabel = badge ? (() => {
+            for (let w = badge.get_first_child(); w;
+                    w = w.get_next_sibling())
+                if (w instanceof Gtk.Label)
+                    return w.get_label();
+            return null;
+        })() : null;
+        check('badge carries a visible label',
+            badgeLabel === 'Unencrypted', String(badgeLabel));
+        check('badge explains the exposure on hover', Boolean(badge)
+            && badge.get_tooltip_text() ===
+                'Plain HTTP sends the API key and prompts unencrypted.');
+        check('badge shown for the remote http URL typed above',
+            Boolean(badge) && badge.get_visible() === true);
+        const badgeCases = [
+            ['https://example.com/', false],
+            ['http://localhost:8080/', false],
+            ['http://127.0.0.5:8080/', false],
+            ['http://[::1]:9000/', false],
+            ['http://remote.example.com/', true],
+            ['', false],
+        ];
+        for (const [u, visible] of badgeCases) {
+            urlRow2.set_text(u);
+            check(`badge ${visible ? 'shown' : 'hidden'} for "${u}"`,
+                Boolean(badge) && badge.get_visible() === visible,
+                urlRow2.get_text());
+        }
 
         section('API key write bumps the key generation');
         // The API key row is an EntryRow subclass too, so the prototype patch
@@ -386,6 +476,8 @@ async function main() {
         Gtk.DragSource.prototype.connect = origDsConnect;
         Adw.EntryRow.prototype.connect = origEntryConnect;
         Adw.ExpanderRow.prototype.add_prefix = origAddPrefix;
+        Adw.ExpanderRow.prototype.add_suffix = origAddSuffix;
+        Adw.ExpanderRow.prototype.add_row = origAddRow;
         try { GLib.unlink(UNDER_TEST); } catch (e) { /* best effort */ }
     }
 
