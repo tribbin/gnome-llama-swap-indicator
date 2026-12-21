@@ -7,7 +7,7 @@ servers: one orb in the top panel per server.
 
 ## Features
 
-- One icon per server: down, idle, loading, ready, or busy.
+- One icon per server: down, idle, loading, ready, busy, or blocked.
 - Any number of servers.
 - Live decode speed and prefill progress.
 - Display parallel sessions per server.

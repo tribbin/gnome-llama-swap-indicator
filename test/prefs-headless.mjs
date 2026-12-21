@@ -26,11 +26,16 @@
 //     key writes.
 //   - isPlaintextRemote on hand-checked cases, and the row's plaintext
 //     warning badge following the URL field.
+//   - the trusted-route gate: the blocked row state (gray title plus the
+//     approve button), approval adding the host to the trusted list, Forget
+//     removing it again without collapsing an expanded server row, and the
+//     proxy approval row.
 import Gtk from 'gi://Gtk';
 import Adw from 'gi://Adw';
 import GLib from 'gi://GLib';
-import { readConfig, bumps } from './config-stub.mjs';
-import { writes as keyringWrites } from './keyring-stub.mjs';
+import { readConfig, writeConfig, normalizeEntry, bumps,
+         simulateExternalChange } from './config-stub.mjs';
+import { writes as keyringWrites, seedKey } from './keyring-stub.mjs';
 import { isPlaintextRemote } from '../extension/js/config.js';
 
 const _url = import.meta.url.replace(/^file:\/\//, '');
@@ -82,9 +87,11 @@ function generate() {
     src = src.replace(extImport, stub);
     // The config store is the in-memory stub (see the header note), so the
     // harness can never write the live dconf; the keyring is stubbed too, so
-    // a key-row write stays in memory as well.
+    // a key-row write stays in memory as well. trust.js is pure and stays
+    // real; only its relative path needs rebasing for test/.
     src = src.replace("from './js/config.js'", "from './config-stub.mjs'");
     src = src.replace("from './js/keyring.js'", "from './keyring-stub.mjs'");
+    src = src.replace("from './js/trust.js'", "from '../extension/js/trust.js'");
 
     GLib.file_set_contents(UNDER_TEST, src, -1);
     return true;
@@ -161,6 +168,28 @@ async function main() {
     Adw.ExpanderRow.prototype.add_row = function (widget) {
         addedRows.push(widget);
         return origAddRow.call(this, widget);
+    };
+    // Record every Adw.MessageDialog and its responses (the approval dialog
+    // is reachable only through the button that opens it), every widget
+    // added to a PreferencesGroup (the trusted-hosts rows), and every
+    // ActionRow suffix button (Forget, proxy Approve).
+    const dialogs = [];
+    const origAddResponse = Adw.MessageDialog.prototype.add_response;
+    Adw.MessageDialog.prototype.add_response = function (response, label) {
+        dialogs.push({ dialog: this, response, label });
+        return origAddResponse.call(this, response, label);
+    };
+    const groupAdds = [];
+    const origGroupAdd = Adw.PreferencesGroup.prototype.add;
+    Adw.PreferencesGroup.prototype.add = function (widget) {
+        groupAdds.push({ group: this, widget });
+        return origGroupAdd.call(this, widget);
+    };
+    const actionSuffixes = [];
+    const origActionAddSuffix = Adw.ActionRow.prototype.add_suffix;
+    Adw.ActionRow.prototype.add_suffix = function (widget) {
+        actionSuffixes.push({ row: this, widget });
+        return origActionAddSuffix.call(this, widget);
     };
 
     try {
@@ -372,10 +401,12 @@ async function main() {
         check('warning badge present in the row header', Boolean(badge));
         const rowSuffixes = suffixes.filter(p => p.row === expander)
             .map(p => p.widget);
-        check('badge follows switch and trash as a suffix',
-            rowSuffixes.length === 3 && rowSuffixes[2] === badge);
-        check('badge sits between title and trash',
-            Boolean(badge) && badge.get_next_sibling() === rowSuffixes[1]);
+        check('approve button, badge, trash and switch as suffixes',
+            rowSuffixes.length === 4
+            && rowSuffixes[2].get_label() === 'Approve route'
+            && rowSuffixes[3] === badge);
+        check('badge sits ahead of the approve button',
+            Boolean(badge) && badge.get_next_sibling() === rowSuffixes[2]);
         // The label states the exposure without a hover.
         const badgeLabel = badge ? (() => {
             for (let w = badge.get_first_child(); w;
@@ -469,6 +500,178 @@ async function main() {
         check('flushed key write bumps the key generation',
             bumps.length === bumpsBeforeClose + 1,
             `bumps ${bumpsBeforeClose} -> ${bumps.length}`);
+
+        // ---- trusted-route gate -------------------------------------------
+        // A clean, explicit state for each flow: one plaintext-remote server
+        // with a key stored and an empty trusted list. Fresh windows so the
+        // gate is evaluated on build, against the stubbed keyring.
+        const gateServer = normalizeEntry({ id: 'gate-1', name: 'Gate server',
+            url: 'http://gate-test.invalid:9000/' });
+        const badgeFor = cls => suffixes
+            .filter(p => p.widget.has_css_class(cls))
+            .map(p => p.widget).pop();
+        const buttonFor = label => buttons.filter(b => {
+            try { return b.get_label() === label; }
+            catch (e) { return false; }
+        }).pop();
+
+        section('trusted-route gate: the blocked row state');
+        seedKey('gate-1', 'gate-key');
+        writeConfig(EXT, { servers: [gateServer], trustedHosts: [],
+            reportedProxyHosts: {} });
+        const gateWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(gateWin);
+        await pump(200);
+        const warnBadge2 = badgeFor('plaintext-warning');
+        const approveBtn2 = buttonFor('Approve route');
+        const gateRow = expanderRows[expanderRows.length - 1];
+        check('the blocked row is marked route-blocked',
+            Boolean(gateRow) && gateRow.has_css_class('route-blocked'));
+        check('the yellow badge is hidden while blocked',
+            Boolean(warnBadge2) && warnBadge2.get_visible() === false);
+        check('the approve button shows while blocked',
+            Boolean(approveBtn2) && approveBtn2.get_visible() === true);
+
+        section('trusted-route gate: approval adds the host');
+        approveBtn2.emit('clicked');
+        const gateDialog = dialogs.length
+            ? dialogs[dialogs.length - 1].dialog : null;
+        check('approval dialog opened', Boolean(gateDialog));
+        const trustEntry = dialogs.slice().reverse()
+            .find(d => d.dialog === gateDialog && d.response === 'trust');
+        check('the dialog names the host on the confirm button',
+            Boolean(trustEntry)
+            && trustEntry.label === 'I trust this route to gate-test.invalid',
+            trustEntry ? trustEntry.label : 'no trust response');
+        check('the dialog heading names the host',
+            Boolean(gateDialog)
+            && gateDialog.heading.includes('gate-test.invalid'));
+        check('the dialog body says the key can be used under the user\'s '
+            + 'name',
+            Boolean(gateDialog)
+            && gateDialog.body.includes('API key')
+            && gateDialog.body.includes('under your name'),
+            gateDialog ? gateDialog.body : '');
+        check('the dialog offers no security-notes button',
+            !dialogs.slice().reverse()
+                .some(d => d.dialog === gateDialog && d.response === 'notes'));
+        gateDialog.emit('response', 'trust');
+        await pump(100);
+        check('approval adds the host to the trusted list',
+            readConfig(EXT).trustedHosts.includes('gate-test.invalid'),
+            JSON.stringify(readConfig(EXT).trustedHosts));
+        check('the row un-blocks after approval',
+            Boolean(warnBadge2) && warnBadge2.get_visible() === true
+            && Boolean(approveBtn2) && approveBtn2.get_visible() === false
+            && !gateRow.has_css_class('route-blocked'));
+        const trustRow = groupAdds
+            .filter(g => g.group.title === 'Trusted plaintext hosts'
+                && g.widget instanceof Adw.ActionRow
+                && g.widget.title === 'gate-test.invalid').pop();
+        check('the trusted-hosts group lists the host', Boolean(trustRow));
+
+        section('trusted-route gate: Forget removes the host');
+        // The user may have a server row open while forgetting a host; the
+        // rebuild Forget triggers must not collapse it.
+        gateRow.set_expanded(true);
+        const forgetBtn = trustRow ? actionSuffixes
+            .filter(a => a.row === trustRow.widget)
+            .map(a => a.widget)
+            .find(w => {
+                try { return w.get_label() === 'Forget'; }
+                catch (e) { return false; }
+            }) : null;
+        check('Forget button found', Boolean(forgetBtn));
+        if (forgetBtn)
+            forgetBtn.emit('clicked');
+        await pump(100);
+        check('Forget removes the host from the list',
+            !readConfig(EXT).trustedHosts.includes('gate-test.invalid'));
+        // Forget re-renders the server rows, so the live badges are the
+        // newest recorded ones, not the approval-flow handles above.
+        const warnBadge3 = badgeFor('plaintext-warning');
+        check('the yellow badge stays hidden while blocked again',
+            Boolean(warnBadge3) && warnBadge3.get_visible() === false);
+        const gateRowAfter = expanderRows[expanderRows.length - 1];
+        check('the row is marked blocked again after Forget',
+            Boolean(gateRowAfter) && gateRowAfter.has_css_class('route-blocked'));
+        check('the server row stays expanded across the Forget rebuild',
+            Boolean(gateRowAfter) && gateRowAfter.get_expanded() === true,
+            String(gateRowAfter && gateRowAfter.get_expanded()));
+
+        section('trusted-route gate: the proxy approval row');
+        writeConfig(EXT, { servers: [gateServer], trustedHosts: [],
+            reportedProxyHosts: { 'gate-1': 'proxy-test.invalid' } });
+        seedKey('gate-1', 'gate-key');
+        const proxyWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(proxyWin);
+        await pump(200);
+        const proxyRow = addedRows.find(w => w instanceof Adw.ActionRow
+            && w.title.includes('proxy-test.invalid'));
+        check('the proxy row names the reported host', Boolean(proxyRow));
+        const proxyApprove = proxyRow ? actionSuffixes
+            .filter(a => a.row === proxyRow)
+            .map(a => a.widget)
+            .find(w => {
+                try { return w.get_label() === 'Approve'; }
+                catch (e) { return false; }
+            }) : null;
+        check('the proxy row carries an Approve button',
+            Boolean(proxyApprove));
+        if (proxyApprove)
+            proxyApprove.emit('clicked');
+        const proxyDialog = dialogs.length
+            ? dialogs[dialogs.length - 1].dialog : null;
+        check('the proxy approval dialog opened', Boolean(proxyDialog));
+        check('the proxy dialog names the proxy host',
+            Boolean(proxyDialog)
+            && proxyDialog.heading.includes('proxy-test.invalid'));
+        if (proxyDialog)
+            proxyDialog.emit('response', 'trust');
+        await pump(100);
+        check('proxy approval adds the host to the trusted list',
+            readConfig(EXT).trustedHosts.includes('proxy-test.invalid'));
+        check('proxy approval clears the recorded proxy entry',
+            !('gate-1' in readConfig(EXT).reportedProxyHosts),
+            JSON.stringify(readConfig(EXT).reportedProxyHosts));
+
+        section('trusted-route gate: an external approval updates an open window');
+        // The Shell can approve a route from the orb menu, writing
+        // trusted-hosts from another process. simulateExternalChange models
+        // that write; the open window must reflect it without a rebuild.
+        const syncServer = normalizeEntry({ id: 'sync-1',
+            name: 'Sync server', url: 'http://sync-test.invalid:9000/' });
+        seedKey('sync-1', 'sync-key');
+        writeConfig(EXT, { servers: [syncServer], trustedHosts: [],
+            reportedProxyHosts: {} });
+        const syncWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(syncWin);
+        await pump(200);
+        const syncRow = expanderRows[expanderRows.length - 1];
+        check('the row starts blocked',
+            Boolean(syncRow) && syncRow.has_css_class('route-blocked'));
+        simulateExternalChange(EXT, { trustedHosts: ['sync-test.invalid'] });
+        await pump(100);
+        check('the external approval un-blocks the open row',
+            Boolean(syncRow) && !syncRow.has_css_class('route-blocked'));
+        // The row's own widgets, found through the row (not by recency).
+        const syncSuffixes = suffixes.filter(p => p.row === syncRow)
+            .map(p => p.widget);
+        const syncApprove = syncSuffixes.find(w => {
+            try { return w.get_label() === 'Approve route'; }
+            catch (e) { return false; }
+        });
+        const syncWarn = syncSuffixes.find(w => w.has_css_class('plaintext-warning'));
+        check('the approve button hides after the external approval',
+            Boolean(syncApprove) && syncApprove.get_visible() === false);
+        check('the yellow badge shows after the external approval',
+            Boolean(syncWarn) && syncWarn.get_visible() === true);
+        const syncTrustRow = groupAdds
+            .filter(g => g.group.title === 'Trusted plaintext hosts'
+                && g.widget instanceof Adw.ActionRow
+                && g.widget.title === 'sync-test.invalid').pop();
+        check('the trusted-hosts group lists the externally approved host',
+            Boolean(syncTrustRow));
     } finally {
         // The config store is the in-memory stub, so there is nothing to
         // restore; only the monkey-patches and the generated file go.
@@ -478,6 +681,9 @@ async function main() {
         Adw.ExpanderRow.prototype.add_prefix = origAddPrefix;
         Adw.ExpanderRow.prototype.add_suffix = origAddSuffix;
         Adw.ExpanderRow.prototype.add_row = origAddRow;
+        Adw.MessageDialog.prototype.add_response = origAddResponse;
+        Adw.PreferencesGroup.prototype.add = origGroupAdd;
+        Adw.ActionRow.prototype.add_suffix = origActionAddSuffix;
         try { GLib.unlink(UNDER_TEST); } catch (e) { /* best effort */ }
     }
 

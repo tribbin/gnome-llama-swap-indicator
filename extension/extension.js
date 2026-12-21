@@ -13,6 +13,14 @@
 // backend metrics via the proxy's /upstream route (any client with a valid
 // key), falling back to the direct backend port. HTTP is libsoup:
 // in-process and event-driven; only the sharing commands are subprocesses.
+//
+// The trusted-route gate (js/trust.js): an entry with an API key whose route
+// is plain HTTP to a non-loopback host that is not on the trusted list gets
+// zero traffic and a blocked panel state until the user approves the host,
+// from the menu or the prefs. The gate resolves inside every key read, so no
+// outbound path can bypass it, and the server-controlled proxy fallback is
+// gated on the proxy host, so a malicious server cannot point the keyed
+// metrics fetch at its own host.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -22,10 +30,15 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
+import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
-import { readConfig, onChange, displayName, urlParses, isPlaintextRemote,
+import { readConfig, writeConfig, onChange, displayName, urlParses,
+         isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
          dispose as disposeConfig } from './js/config.js';
 import { getKey, invalidate } from './js/keyring.js';
+import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy }
+    from './js/trust.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
@@ -44,6 +57,13 @@ const NAME = 'llama-swap-indicator';
 // snapshot applies directly and reconciles with one poll, so a rapid
 // stopping-to-stopped pair is never dropped.
 const TRIGGER_MIN_INTERVAL_SEC = 1;
+
+// The name row's label style (bold, not the item: font-weight on the item
+// would only inherit, and the theme's own rule on the label would beat it).
+// While the gate blocks, the name grays out: #9a9996 is the theme's own
+// insensitive text color, so it reads as dimmed on light and dark alike.
+const NAME_STYLE_NORMAL = 'font-weight: bold;';
+const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
 
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
 // 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
@@ -115,6 +135,13 @@ class ServerIndicator {
         this._stopped = false;
         this._unloadPending = false;
         this._sig = null;
+        // Trusted-route gate state: _blocked is the rendered state (the
+        // decision itself is re-resolved per poll, never cached);
+        // _proxyRecorded shadows the reported-proxy-hosts entry this
+        // indicator last wrote, so only real transitions touch dconf.
+        this._blocked = false;
+        this._proxyRecorded = undefined;
+        this._loggedProxyHosts = new Set();
         // Polling: the gate tags attempts and supersedes them when a
         // snapshot applies; the heartbeat keeps the loop alive; the last
         // trigger rate-limits event polls.
@@ -148,11 +175,11 @@ class ServerIndicator {
         this._dataRowStyle = 'padding-top: 2px; padding-bottom: 2px;';
         this._nameItem = this._makeDataRow(label);
         this._nameItem.style = this._dataRowStyle + ' margin-top: 6px;';
-        // Bold on the label, not the item: font-weight on the item would
-        // only inherit, and the theme's own rule on the label would beat it.
-        this._nameItem.label.style = 'font-weight: bold;';
+        this._nameItem.label.style = NAME_STYLE_NORMAL;
         this._statusItem = this._makeDataRow('');
         this._warningItem = null;
+        this._approveItem = null;
+        this._approveId = null;
         if (isPlaintextRemote(this._serverUrl)) {
             this._warningItem = new PopupMenu.PopupBaseMenuItem(this._readOnly);
             this._warningItem.track_hover = false;
@@ -173,6 +200,19 @@ class ServerIndicator {
                 y_align: Clutter.ActorAlign.CENTER,
             }));
             this._warningItem.add_child(badge);
+
+            // The blocked state's action: a normal clickable menu item (like
+            // Unload/Open Web UI), shown only while the gate blocks. It
+            // opens the approval dialog; confirming adds the host to
+            // trusted-hosts, which rebuilds the panel unblocked. Built
+            // hidden: arming the block needs the key state, which only the
+            // first poll's key read resolves. The margin-bottom keeps the
+            // same gap to the separator the warning row left.
+            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
+            this._approveItem.style = 'margin-bottom: 6px;';
+            this._approveId = this._approveItem.connect('activate',
+                () => this._openTrustDialog());
+            this._approveItem.actor.visible = false;
         }
         this._statusItem.style = this._dataRowStyle
             + (this._warningItem ? '' : ' margin-bottom: 6px;');
@@ -181,6 +221,8 @@ class ServerIndicator {
         menu.addMenuItem(this._statusItem);
         if (this._warningItem)
             menu.addMenuItem(this._warningItem);
+        if (this._approveItem)
+            menu.addMenuItem(this._approveItem);
 
         this._sep1 = new PopupMenu.PopupSeparatorMenuItem();
         menu.addMenuItem(this._sep1);
@@ -338,6 +380,12 @@ class ServerIndicator {
         }
         this._settings = null;
         this._settingsId = null;
+        if (this._approveItem && this._approveId) {
+            this._approveItem.disconnect(this._approveId);
+            this._approveItem.destroy();
+        }
+        this._approveItem = null;
+        this._approveId = null;
         if (this._warningItem) {
             this._warningItem.destroy();
             this._warningItem = null;
@@ -428,6 +476,14 @@ class ServerIndicator {
         getKey(this._entry.keySlot, key => {
             if (this._stopped) {
                 this._unloadPending = false;
+                return;
+            }
+            // The gate applies to the unload POST like every other send: a
+            // blocked entry gets no traffic and keeps the blocked state.
+            if (blockDecision(this._serverUrl, Boolean(key),
+                    this._mgr.trustedHosts).blocked) {
+                this._unloadPending = false;
+                this._enterBlocked();
                 return;
             }
             if (key)
@@ -577,6 +633,17 @@ class ServerIndicator {
         getKey(this._entry.keySlot, key => {
             if (this._stopped || !this._pollGate.current(gen))
                 return;
+            // The gate resolves here, inside the key read, because the
+            // decision needs key presence. Blocked: zero traffic, the
+            // blocked state, nothing scheduled; it lifts only on a config
+            // change (a trusted-hosts edit rebuilds, a key edit re-polls).
+            if (blockDecision(url, Boolean(key),
+                    this._mgr.trustedHosts).blocked) {
+                this._enterBlocked();
+                return;
+            }
+            if (this._blocked)
+                this._exitBlocked();
             this._httpGet(url + '/running', key, (err, body, status) => {
                 if (this._stopped || !this._pollGate.current(gen))
                     return;
@@ -601,9 +668,20 @@ class ServerIndicator {
                 // it always has.
                 let info = runningInfo(body) || { kind: 'idle' };
                 if (info.kind !== 'ready') {
+                    // No model runs, so the server reports no proxy: drop
+                    // any recorded untrusted proxy host for this entry.
+                    this._syncProxyRecord(null);
                     this._apply(info);
                     return;
                 }
+                // The proxy fallback below would carry the key, so the gate
+                // applies to the reported proxy host too: a server-controlled
+                // proxy must not receive the key on an untrusted plaintext
+                // route.
+                const proxyHost = hostFromUrl(info.proxy);
+                const proxyBlocked = Boolean(key) && blockDecision(
+                    info.proxy, true, this._mgr.trustedHosts).blocked;
+                this._syncProxyRecord(proxyBlocked ? proxyHost : null);
                 // ready: fetch backend metrics through the proxy's /upstream
                 // route (any client with a valid key); fall back to the direct
                 // backend port, which only works on the server box.
@@ -615,6 +693,13 @@ class ServerIndicator {
                         return;
                     if (!err2 && typeof text === 'string') {
                         info.metrics = metricsInfo(text);
+                        this._apply(info);
+                        return;
+                    }
+                    if (proxyBlocked) {
+                        // The fallback would send the key to an untrusted
+                        // plaintext host: skip it, metrics stay null.
+                        info.metrics = null;
                         this._apply(info);
                         return;
                     }
@@ -634,7 +719,7 @@ class ServerIndicator {
     // pollIntervalSec). Runs after every applied result and on stream state
     // changes; poll results never re-arm the timer itself.
     _retuneHeartbeat() {
-        if (this._stopped)
+        if (this._stopped || this._blocked)
             return;
         const streamOk = Boolean(this._stream) && !this._streamDisabled
             && this._stream.healthy;
@@ -666,9 +751,157 @@ class ServerIndicator {
         this._pollOnce();
     }
 
+    // ---- trusted-route gate ----------------------------------------------
+
+    // Keep the reported-proxy observation cache in sync with what the server
+    // currently reports: host when an untrusted proxy was skipped, null when
+    // it reports none (no model, trusted proxy, or no key). The first call
+    // adopts whatever an earlier run recorded, so a stale entry is kept or
+    // cleared correctly instead of lingering; after that only real
+    // transitions read or write dconf.
+    _syncProxyRecord(host) {
+        if (this._proxyRecorded === undefined) {
+            const map = readReportedProxyHosts(this._mgr.path);
+            this._proxyRecorded = typeof map[this._entry.id] === 'string'
+                ? map[this._entry.id] : null;
+        }
+        if (host === this._proxyRecorded)
+            return;
+        const prev = this._proxyRecorded;
+        this._proxyRecorded = host;
+        const map = readReportedProxyHosts(this._mgr.path);
+        if (host) {
+            map[this._entry.id] = host;
+            // One journal line per host: a skipped proxy is actionable
+            // (approve it in the prefs), not a per-poll diagnostic.
+            if (!this._loggedProxyHosts.has(host)) {
+                this._loggedProxyHosts.add(host);
+                log(`llama-swap-indicator: ${displayName(this._entry)}: `
+                    + `skipping untrusted proxy host ${host}; `
+                    + 'approve the route in the settings');
+            }
+        } else if (typeof prev === 'string') {
+            delete map[this._entry.id];
+        } else {
+            return;   // nothing was recorded; no write needed
+        }
+        writeReportedProxyHosts(this._mgr.path, map);
+    }
+
+    // The gate blocks this entry: stop every outbound path and render the
+    // blocked state. Nothing is scheduled here; see the gate comment in
+    // _pollOnce for how the block lifts.
+    _enterBlocked() {
+        if (this._blocked)
+            return;
+        this._blocked = true;
+        if (this._heartbeatId) {
+            GLib.source_remove(this._heartbeatId);
+            this._heartbeatId = null;
+            this._heartbeatInterval = null;
+        }
+        if (this._repaintId) {
+            GLib.source_remove(this._repaintId);
+            this._repaintId = null;
+        }
+        if (this._stream) {
+            this._stream.stop();
+            this._stream = null;
+        }
+        this._stopLog();
+        // A blocked server reports nothing: drop any recorded proxy host.
+        this._syncProxyRecord(null);
+        this._status = null;
+        // The approval notice takes the status row's place and replaces the
+        // session and warning rows; the name and action rows stay, and
+        // Unload stays insensitive on its own (it needs a ready status,
+        // which a blocked server never reaches). The name goes gray: the
+        // entry is set aside until approved.
+        this._syncSessionRows([]);
+        this._nameItem.label.style = NAME_STYLE_BLOCKED;
+        this._statusItem.label.set_text(
+            'This unencrypted network route needs your approval.');
+        if (this._warningItem)
+            this._warningItem.actor.visible = false;
+        if (this._approveItem)
+            this._approveItem.actor.visible = true;
+        // The status row no longer carries its rendered status, so the next
+        // render after the block lifts must not skip on the old signature.
+        this._sig = null;
+        this._iconFor('blocked');
+    }
+
+    // The gate no longer blocks (the key was removed, so the route is now
+    // keyless): restore the rows and the loops. The poll that lifted the
+    // block continues into its normal result path and refreshes the status
+    // text; the repaint timer is the backstop for anything that does not.
+    _exitBlocked() {
+        this._blocked = false;
+        this._nameItem.label.style = NAME_STYLE_NORMAL;
+        this._statusItem.label.set_text('');
+        if (this._warningItem)
+            this._warningItem.actor.visible = true;
+        if (this._approveItem)
+            this._approveItem.actor.visible = false;
+        this._retuneHeartbeat();
+        if (!this._repaintId) {
+            this._repaintId = this._mgr.addTimeout(15, () => {
+                this._repaint();
+                return true;
+            });
+        }
+        if (this._serverUrl && urlParses(this._serverUrl) && !this._stream)
+            this._startStream();
+    }
+
+    // The approval dialog for this entry's host, from the blocked menu: the
+    // Shell's ModalDialog, the same pattern the access dialog uses.
+    // Confirming writes trusted-hosts, which is a structural change: the
+    // manager's onChange rebuilds the panel and the entry comes back
+    // unblocked.
+    _openTrustDialog() {
+        const host = hostFromUrl(this._serverUrl);
+        if (!host)
+            return;
+        const copy = trustDialogCopy(host, `Server URL: ${this._serverUrl}`);
+        const dialog = new ModalDialog.ModalDialog();
+        const content = new Dialog.MessageDialogContent({
+            title: copy.heading,
+            description: copy.body,
+        });
+        dialog.contentLayout.add_child(content);
+        dialog.addButton({
+            label: 'Cancel',
+            action: () => dialog.close(),
+            key: Clutter.KEY_Escape,
+        });
+        dialog.addButton({
+            label: copy.confirm,
+            action: () => {
+                this._addTrustedHost(host);
+                dialog.close();
+            },
+        });
+        // A failed grab leaves the dialog unshown; destroy it so it does
+        // not linger in the modal group.
+        if (!dialog.open())
+            dialog.destroy();
+    }
+
+    // Add the host to the trusted list, deduplicated case-insensitively.
+    _addTrustedHost(host) {
+        const list = readConfig(this._mgr.path).trustedHosts || [];
+        const h = (host || '').toLowerCase();
+        if (!h || isTrusted(h, list))
+            return;
+        writeConfig(this._mgr.path, { trustedHosts: [...list, h] });
+    }
+
     // Derive the new status from a poll result and render it. The status
     // object is the prev for the next poll's transitions and the unload source.
     _apply(info) {
+        if (this._stopped || this._blocked)
+            return;
         this._status = nextStatus(this._status, info, Date.now() / 1000);
         if (!this._status.busy)
             this._liveSlots.clear();
@@ -683,6 +916,8 @@ class ServerIndicator {
     // poll that follows fills in what a snapshot does not carry: metrics,
     // the proxy address, and transport, auth and HTTP errors.
     _applyStream(info) {
+        if (this._stopped || this._blocked)
+            return;
         this._pollGate.invalidate();
         this._status = nextStreamStatus(this._status, info,
             Date.now() / 1000);
@@ -696,7 +931,7 @@ class ServerIndicator {
 
     // Render the current status (rows + icon) without deriving a new one.
     _render() {
-        if (this._stopped || !this._status)
+        if (this._stopped || this._blocked || !this._status)
             return;
         const rows = statusRows(this._status, displayName(this._entry),
             [...this._liveSlots.values()]);
@@ -711,7 +946,19 @@ class ServerIndicator {
     // A 404 (older llama-swap) disables the stream, leaving plain polling.
     _startStream() {
         this._stream = new EventStream(this._serverUrl, {
-            getKey: cb => getKey(this._entry.keySlot, cb),
+            // The stream carries the key like every other route, so the
+            // gate applies here too: a blocked entry gets no connection,
+            // and the blocked state takes over.
+            getKey: cb => getKey(this._entry.keySlot, key => {
+                if (this._stopped)
+                    return;
+                if (blockDecision(this._serverUrl, Boolean(key),
+                        this._mgr.trustedHosts).blocked) {
+                    this._enterBlocked();
+                    return;
+                }
+                cb(key);
+            }),
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onEvent: (type, data) => this._onStreamEvent(type, data),
             // The stream state sets the heartbeat interval on every change.
@@ -785,6 +1032,12 @@ class ServerIndicator {
     }
 
     _syncLog() {
+        // The log stream is an outbound route: never open one while the
+        // gate blocks this entry (a late _apply could otherwise reach it).
+        if (this._blocked) {
+            this._stopLog();
+            return;
+        }
         const model = this._status?.kind === 'ready' ? this._status.model : null;
         if (model === this._logModel)
             return;
@@ -804,7 +1057,7 @@ class ServerIndicator {
     }
 
     _onLogLine(line) {
-        if (this._stopped || !this._status || !this._status.busy)
+        if (this._stopped || this._blocked || !this._status || !this._status.busy)
             return;
         const signal = logState(line);
         if (!signal)
@@ -954,9 +1207,10 @@ export default class LlamaSwapIndicator extends Extension {
         // read once before subscribing so any lazy migration write does not
         // bounce back as a config change and trigger a redundant rebuild
         readConfig(this.path);
-        // A structural edit rebuilds the panel; a key-generation bump only
-        // drops the keyring cache and re-polls (keys are not in dconf;
-        // see config.js bumpKeyGeneration).
+        // A structural edit (server list, poll interval, trusted hosts)
+        // rebuilds the panel; a key-generation bump only drops the keyring
+        // cache and re-polls (keys are not in dconf; see config.js
+        // bumpKeyGeneration).
         this._unsubConfig = onChange(this.path, (cfg, key) => {
             if (key === 'key-generation')
                 this._scheduleKeyRefresh();
@@ -1020,6 +1274,10 @@ export default class LlamaSwapIndicator extends Extension {
     _rebuild() {
         const cfg = readConfig(this.path);
         this.pollSeconds = cfg.pollSeconds || 5;
+        // The trusted-host list is read fresh per rebuild; a trusted-hosts
+        // change is structural and triggers one, so no gate decision
+        // survives a config change.
+        this.trustedHosts = cfg.trustedHosts || [];
 
         for (const ind of this._indicators)
             ind.destroy();

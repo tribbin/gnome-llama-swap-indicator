@@ -30,12 +30,16 @@ function check(label, condition) {
 
 const initial = readConfig(missingExtension);
 check('missing schema returns safe defaults', initial.servers.length === 0
-    && initial.pollSeconds === 5 && initial.keyGeneration === 0);
+    && initial.pollSeconds === 5 && initial.keyGeneration === 0
+    && initial.trustedHosts.length === 0
+    && Object.keys(initial.reportedProxyHosts).length === 0);
 
 const entry = normalizeEntry({ id: 'fallback-test', url: 'http://example.invalid:8080' });
-const result = writeConfig(missingExtension, { servers: [entry], pollSeconds: 8 });
+const result = writeConfig(missingExtension, { servers: [entry], pollSeconds: 8,
+    trustedHosts: ['should-not-persist.example'] });
 check('unavailable schema does not pretend to persist settings',
-    result.servers.length === 0 && result.pollSeconds === 5);
+    result.servers.length === 0 && result.pollSeconds === 5
+    && result.trustedHosts.length === 0);
 
 bumpKeyGeneration(missingExtension);
 check('missing schema leaves key-change counter at default',

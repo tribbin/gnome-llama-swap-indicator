@@ -21,6 +21,8 @@ let state = {
     })],
     pollSeconds: 5,
     keyGeneration: 0,
+    trustedHosts: [],
+    reportedProxyHosts: {},
 };
 
 // Every writeConfig call, for checks that want to see the write log.
@@ -41,7 +43,22 @@ export function writeConfig(_extensionPath, patch) {
         state.pollSeconds = patch.pollSeconds;
     if ('keyGeneration' in patch)
         state.keyGeneration = patch.keyGeneration;
+    if ('trustedHosts' in patch)
+        state.trustedHosts = clone(patch.trustedHosts);
+    if ('reportedProxyHosts' in patch)
+        state.reportedProxyHosts = clone(patch.reportedProxyHosts);
     return clone(state);
+}
+
+// The reported-proxy observation cache: the real module reads and writes the
+// dconf key; the stub keeps the same map in the store state so the harness
+// can seed a recorded proxy host and watch approvals clear it.
+export function readReportedProxyHosts(_extensionPath) {
+    return clone(state.reportedProxyHosts || {});
+}
+
+export function writeReportedProxyHosts(_extensionPath, map) {
+    writeConfig(_extensionPath, { reportedProxyHosts: map });
 }
 
 export function bumpKeyGeneration(_extensionPath) {
@@ -49,8 +66,43 @@ export function bumpKeyGeneration(_extensionPath) {
     bumps.push(state.keyGeneration);
 }
 
-export function onChange(_extensionPath, _cb) {
-    return () => {};
+// onChange listeners. prefs subscribes to react to config changes; the
+// harness fires them via simulateExternalChange to model a write from
+// another process (the Shell approving a route from the orb menu).
+// writeConfig deliberately does not fire them: prefs handles its own
+// writes through its normal flow, and firing on every stub write would
+// perturb the checks that already exist.
+const changeListeners = [];
+
+export function onChange(_extensionPath, cb) {
+    changeListeners.push(cb);
+    return () => {
+        const i = changeListeners.indexOf(cb);
+        if (i >= 0)
+            changeListeners.splice(i, 1);
+    };
+}
+
+// Test hook: model a config write from another process. Applies the patch
+// and notifies the registered onChange listeners for each changed key with
+// the GSettings key name, as a cross-process GSettings change would.
+export function simulateExternalChange(extensionPath, patch) {
+    writeConfig(extensionPath, patch);
+    const gkeyFor = {
+        servers: 'servers',
+        pollSeconds: 'poll-seconds',
+        keyGeneration: 'key-generation',
+        trustedHosts: 'trusted-hosts',
+        reportedProxyHosts: 'reported-proxy-hosts',
+    };
+    for (const field of Object.keys(patch)) {
+        const name = gkeyFor[field];
+        if (!name)
+            continue;
+        const cfg = readConfig(extensionPath);
+        for (const cb of changeListeners.slice())
+            cb(cfg, name);
+    }
 }
 
 export { normalizeEntry, displayName, urlParses, isPlaintextRemote };

@@ -42,5 +42,30 @@
       </description>
       <default>0</default>
     </key>
+
+    <key name="trusted-hosts" type="as">
+      <summary>Hosts trusted over plain HTTP</summary>
+      <description>
+        Hostnames the user approved for plaintext-HTTP routes. An enabled entry
+        with an API key whose URL is plain HTTP to a non-loopback host that is
+        not on this list is blocked: the extension sends it no traffic at all
+        until the user approves the host. Managed by the route approval dialog;
+        hosts stay listed after a server entry is deleted.
+      </description>
+      <default>[]</default>
+    </key>
+
+    <key name="reported-proxy-hosts" type="s">
+      <summary>Untrusted proxy hosts the servers report</summary>
+      <description>
+        JSON map of server entry id to the untrusted plaintext proxy host the
+        shell skipped for that entry (the proxy fallback fetch would carry the
+        API key). A best-effort observation cache that drives the prefs proxy
+        approval row, not user config: cleared when a server stops reporting
+        the proxy or is removed, and re-recorded if the server reports it
+        again. No scheme or port is stored; the list is implicitly http-only.
+      </description>
+      <default>''</default>
+    </key>
   </schema>
 </schemalist>

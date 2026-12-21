@@ -11,6 +11,12 @@
 // (400 ms) with a flush on window close, so typing does not rebuild the
 // panel on every keystroke. The shell picks the writes up through its
 // config onChange hook.
+//
+// The trusted-route UI (js/trust.js) covers the plaintext-HTTP gate: a
+// blocked server row grays its title and shows an "Approve route" button
+// opening the approval dialog; the "Trusted plaintext hosts" group lists
+// approved hosts with a Forget button; a server whose reported proxy host
+// was skipped gets an approval row of its own.
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
@@ -18,8 +24,11 @@ import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
-         isPlaintextRemote, bumpKeyGeneration } from './js/config.js';
+         bumpKeyGeneration, readReportedProxyHosts,
+         writeReportedProxyHosts, onChange } from './js/config.js';
 import { getKey, setKey, clearKey } from './js/keyring.js';
+import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy }
+    from './js/trust.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -49,6 +58,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // local working copy; the rows mutate these entries and the whole list
         // is written back on every change
         const servers = cfg.servers.map(normalizeEntry);
+        // The trusted-host list is a separate structural key: approvals and
+        // forgets write it immediately, unlike the debounced field edits.
+        let trustedHosts = cfg.trustedHosts || [];
 
         const page = new Adw.PreferencesPage();
 
@@ -74,9 +86,76 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // All rows currently in serverGroup. Structural changes rebuild them;
         // field edits mutate the entries in place so focus is not lost.
         let serverRows = [];
+        // The entry ids of serverRows, in order. renderServers pairs each old
+        // row with its id here, so the expanded state survives a rebuild even
+        // when the list was mutated first, as remove() does.
+        let serverRowIds = [];
         // The entry to expand after the next render, set by addServer so a
         // new server opens ready to fill in.
         let expandId = null;
+
+        // ---- trusted-route gate -------------------------------------------
+
+        // Per-row route widgets, keyed by entry id, refilled on every
+        // renderServers so a re-render never leaves a stale handle.
+        const routeStates = new Map();
+
+        // Set one server row's badge, approve button and gray title from
+        // the gate decision. In place, never a re-render: a key edit or URL
+        // edit must not drop focus out of the entry.
+        const refreshRouteState = (entry) => {
+            const st = routeStates.get(entry.id);
+            if (!st)
+                return;
+            getKey(entry.keySlot, key => {
+                const decision = blockDecision(entry.url, Boolean(key),
+                    trustedHosts);
+                st.warnBadge.set_visible(decision.warning && !decision.blocked);
+                st.approveBtn.set_visible(decision.blocked);
+                // A blocked row grays its title: the entry is set aside
+                // until approved.
+                if (decision.blocked)
+                    st.row.add_css_class('route-blocked');
+                else
+                    st.row.remove_css_class('route-blocked');
+            });
+        };
+
+        // Add a host to the trusted list, deduplicated case-insensitively,
+        // and persist immediately.
+        const addTrustedHost = (host) => {
+            const h = (host || '').toLowerCase();
+            if (!h || isTrusted(h, trustedHosts))
+                return;
+            trustedHosts = [...trustedHosts, h];
+            writeConfig(extPath, { trustedHosts });
+        };
+
+        // The approval dialog, one generic shape for both the configured
+        // server and a proxy host the server reports. onConfirm runs only
+        // on the trust response.
+        const openTrustDialog = (host, routeLine, onConfirm) => {
+            const copy = trustDialogCopy(host, routeLine);
+            const dialog = new Adw.MessageDialog({
+                transient_for: window,
+                modal: true,
+                heading: copy.heading,
+                body: copy.body,
+            });
+            dialog.add_response('cancel', 'Cancel');
+            dialog.add_response('trust', copy.confirm);
+            dialog.connect('response', (d, response) => {
+                if (response === 'trust') {
+                    addTrustedHost(host);
+                    d.destroy();
+                    if (onConfirm)
+                        onConfirm();
+                } else {
+                    d.destroy();
+                }
+            });
+            dialog.present();
+        };
 
         // Config writes: field edits are debounced so a burst of typing
         // collapses into one dconf write, hence one panel rebuild in the
@@ -153,9 +232,14 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             dropHintCssAdded = true;
         }
         if (!warnTintCssAdded) {
+            // The plaintext tint, and the blocked marking. The expander
+            // row's title label carries the `title` class inside the row's
+            // header, which is what the gray scopes to; #9a9996 is the
+            // theme's insensitive text color.
             const warnTintCss = new Gtk.CssProvider();
             warnTintCss.load_from_string(
-                '.plaintext-warning { color: #cd9309; }');
+                '.plaintext-warning { color: #cd9309; }'
+                + '.route-blocked label.title { color: #9a9996; }');
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), warnTintCss,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -195,7 +279,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         };
         addBtn.connect('clicked', addServer);
 
-        const buildServerRow = (entry, index) => {
+        const buildServerRow = (entry, index, proxyMap) => {
             const isNew = !entry.name && !entry.url;
             const row = new Adw.ExpanderRow({
                 title: isNew ? 'New server' : displayName(entry),
@@ -228,6 +312,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
 
             // Adw places the last suffix closest to the title. Keep this
             // after the switch and trash so neither control is displaced.
+            // The yellow badge (plaintext warning) and the approve button
+            // are never visible at once; refreshRouteState decides which
+            // shows, once the key read lands.
             const warnBadge = new Gtk.Box({
                 spacing: 4,
                 valign: Gtk.Align.CENTER,
@@ -239,7 +326,23 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             }));
             warnBadge.append(new Gtk.Label({ label: 'Unencrypted' }));
             warnBadge.add_css_class('plaintext-warning');
-            warnBadge.set_visible(isPlaintextRemote(entry.url));
+
+            const approveBtn = new Gtk.Button({
+                label: 'Approve route',
+                tooltip_text: 'Review and approve this plain-HTTP route',
+            });
+            approveBtn.add_css_class('flat');
+            approveBtn.connect('clicked', () => {
+                const host = hostFromUrl(entry.url);
+                if (!host)
+                    return;
+                openTrustDialog(host, `Server URL: ${entry.url}`, () => {
+                    // The row turns yellow through the same in-place
+                    // evaluation a key edit uses.
+                    refreshRouteState(entry);
+                    renderTrustedHosts();
+                });
+            });
 
             // Drop target for reordering: dropping onto this row moves the
             // dragged server to before (top half) or after (bottom half) it.
@@ -290,7 +393,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             deleteBtn.add_css_class('flat');
             deleteBtn.connect('clicked', () => remove(index));
             row.add_suffix(deleteBtn);
+            row.add_suffix(approveBtn);
             row.add_suffix(warnBadge);
+            routeStates.set(entry.id, { row, warnBadge, approveBtn });
 
             // The row header and subtitle mirror the name and URL. The list
             // is not re-rendered mid-edit (that would rebuild the row and
@@ -314,7 +419,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 const text = urlRow.get_text();
                 entry.url = text;
                 refreshHeader();
-                warnBadge.set_visible(isPlaintextRemote(text));
+                // The gate state follows the URL through the same
+                // evaluation a key edit uses.
+                refreshRouteState(entry);
                 // inline validation: error styling when the text is present
                 // but libsoup cannot parse it
                 if (text !== '' && !urlParses(text))
@@ -325,7 +432,46 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             });
             row.add_row(urlRow);
 
-            row.add_row(this._makeKeyRow(entry, extPath, keyFlushes));
+            // The shell records an untrusted plaintext proxy host it skipped
+            // for this server (the fetch through it would carry the key):
+            // offer to approve that host too.
+            const proxyHost = (typeof proxyMap === 'object' && proxyMap)
+                ? proxyMap[entry.id] : null;
+            if (typeof proxyHost === 'string' && proxyHost) {
+                const proxyRow = new Adw.ActionRow({
+                    title: `Server reports a proxy at ${proxyHost}, not trusted`,
+                    subtitle: 'The metrics fetch through that proxy would '
+                        + 'send the API key there, so it stays blocked. '
+                        + 'Approve the host to allow it.',
+                });
+                const proxyApprove = new Gtk.Button({
+                    label: 'Approve',
+                    tooltip_text: `Review and approve the proxy host `
+                        + `${proxyHost}`,
+                });
+                proxyApprove.add_css_class('flat');
+                proxyApprove.connect('clicked', () => {
+                    openTrustDialog(proxyHost,
+                        `Server "${displayName(entry)}" reports this host `
+                        + `as its metrics proxy (${entry.url}).`, () => {
+                            // Clear the record; the shell re-records it only
+                            // if the server reports the host again while it
+                            // is still untrusted.
+                            const map = readReportedProxyHosts(extPath);
+                            if (entry.id in map) {
+                                delete map[entry.id];
+                                writeReportedProxyHosts(extPath, map);
+                            }
+                            renderServers();
+                            renderTrustedHosts();
+                        });
+                });
+                proxyRow.add_suffix(proxyApprove);
+                row.add_row(proxyRow);
+            }
+
+            row.add_row(this._makeKeyRow(entry, extPath, keyFlushes,
+                () => refreshRouteState(entry)));
 
             // One info row explains the three command rows below it (what
             // sharing is here, what the status command must print). Adw.ActionRow's
@@ -359,6 +505,10 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 + 'on/allowed, or exit 0 for on. E.g. '
                 + '~/bin/llama-share-status.sh'));
 
+            // Initial badge state: the gate decision needs the key presence,
+            // so it lands when the keyring read does.
+            refreshRouteState(entry);
+
             return row;
         };
 
@@ -369,25 +519,110 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // and add/move/remove looked dead), and a bare unparent() desyncs
             // the group's listbox so the next add() fails an insert_after
             // assertion. AdwPreferencesGroup.remove() is the public way out.
+            //
+            // Capture which rows are open before the rebuild: Forget and the
+            // proxy approval re-render while a server row may be expanded,
+            // and dropping it closed loses the user's place.
+            const expandedIds = new Set();
+            serverRows.forEach((row, i) => {
+                const id = serverRowIds[i];
+                if (id !== undefined && row.get_expanded())
+                    expandedIds.add(id);
+            });
             for (const r of serverRows)
                 serverGroup.remove(r);
             serverRows = [];
+            serverRowIds = [];
+            routeStates.clear();
+            // The proxy records are the shell's observation cache: read them
+            // fresh per render so an approval or a new skip shows up.
+            const proxyMap = readReportedProxyHosts(extPath);
             // Take the add button out so it can be re-appended below the rows
             // and stay last.
             if (addBtn.get_parent())
                 serverGroup.remove(addBtn);
             servers.forEach((entry, index) => {
-                const row = buildServerRow(entry, index);
+                const row = buildServerRow(entry, index, proxyMap);
                 if (entry.id === expandId) {
                     row.set_expanded(true);
                     expandId = null;
+                } else if (expandedIds.has(entry.id)) {
+                    row.set_expanded(true);
                 }
                 serverRows.push(row);
+                serverRowIds.push(entry.id);
                 serverGroup.add(row);
             });
             serverGroup.add(addBtn);
         };
         renderServers();
+
+        // ---- trusted plaintext hosts --------------------------------------
+        // The global approval list the gate reads. Forgetting a host also
+        // clears the recorded proxy entries for it; the shell re-records one
+        // only if a server still reports the (now untrusted) host.
+        const trustGroup = new Adw.PreferencesGroup({
+            title: 'Trusted plaintext hosts',
+            description: 'Hosts you approved for plain-HTTP routes. A '
+                + 'server with an API key on an unapproved plain-HTTP host '
+                + 'is blocked until you approve it.',
+        });
+        page.add(trustGroup);
+
+        let trustRows = [];
+        const renderTrustedHosts = () => {
+            for (const r of trustRows)
+                trustGroup.remove(r);
+            trustRows = [];
+            for (const host of trustedHosts) {
+                const row = new Adw.ActionRow({ title: host });
+                const forgetBtn = new Gtk.Button({
+                    label: 'Forget',
+                    tooltip_text: 'Remove this host from the trusted list',
+                });
+                forgetBtn.add_css_class('flat');
+                forgetBtn.connect('clicked', () => forgetHost(host));
+                row.add_suffix(forgetBtn);
+                trustRows.push(row);
+                trustGroup.add(row);
+            }
+        };
+        const forgetHost = (host) => {
+            const h = (host || '').toLowerCase();
+            trustedHosts = trustedHosts
+                .filter(t => typeof t === 'string' && t.toLowerCase() !== h);
+            writeConfig(extPath, { trustedHosts });
+            const map = readReportedProxyHosts(extPath);
+            let changed = false;
+            for (const id of Object.keys(map)) {
+                if (typeof map[id] === 'string' && map[id].toLowerCase() === h) {
+                    delete map[id];
+                    changed = true;
+                }
+            }
+            if (changed)
+                writeReportedProxyHosts(extPath, map);
+            renderTrustedHosts();
+            renderServers();
+        };
+        renderTrustedHosts();
+
+        // The Shell can approve a route from the orb menu, writing
+        // trusted-hosts from another process; an open window would
+        // otherwise keep the stale list and the blocked row state. Watch
+        // the key: refresh the trusted-hosts group and update each server
+        // row's badge, approve button and gray title in place. The server
+        // rows are never rebuilt here, which would drop focus out of a
+        // field being edited.
+        const unsubConfig = onChange(extPath, (cfg, key) => {
+            if (key !== 'trusted-hosts')
+                return;
+            trustedHosts = cfg.trustedHosts || [];
+            renderTrustedHosts();
+            for (const entry of servers)
+                refreshRouteState(entry);
+        });
+        window.connect('destroy', () => unsubConfig());
 
         // No General group: poll seconds is deliberately not in the dialog
         // (with the event stream connected it is only a backstop). The
@@ -406,11 +641,13 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     // After every successful write the key-generation counter is bumped
     // (config.js bumpKeyGeneration): the Secret Service gives the shell no
     // change signal, and the counter is how the prefs process tells the
-    // shell to drop its keyring cache and re-poll.
+    // shell to drop its keyring cache and re-poll. onWritten, when given,
+    // runs after a successful write too: the trusted-route gate needs key
+    // presence, so a key edit re-evaluates the row's gate state.
     //
     // pendingFlushes is the window-level list the close flush drains, so a
     // key typed within the debounce window of closing the dialog still lands.
-    _makeKeyRow(entry, extPath, pendingFlushes) {
+    _makeKeyRow(entry, extPath, pendingFlushes, onWritten) {
         const row = this._makePasswordRow('API key');
         let populating = false;
         // Set once the user edits the field, so a slow keyring read landing
@@ -436,8 +673,11 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             }
             dirty = false;
             setKey(entry.keySlot, row.get_text(), ok => {
-                if (ok)
+                if (ok) {
                     bumpKeyGeneration(extPath);
+                    if (onWritten)
+                        onWritten();
+                }
             });
         };
         row.connect('changed', () => {
