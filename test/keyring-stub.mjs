@@ -21,7 +21,9 @@ export function setKey(slot, key, cb) {
 }
 
 export function clearKey(slot, cb) {
-    writes.push({ slot, key: '' });
+    // The cleared marker tells an explicit clear (a server was deleted)
+    // apart from a plain setKey write of an empty key.
+    writes.push({ slot, key: '', cleared: true });
     if (cb)
         cb(true);
 }

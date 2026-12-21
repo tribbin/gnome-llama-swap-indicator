@@ -19,7 +19,8 @@
 //   - each row's DragSource prepare handler runs and returns a GValue (a real
 //     drag cannot be simulated headlessly, but the handler body can).
 //   - the "Add server" button adds a row, and a row's delete button removes
-//     one, via simulated clicks, observed through the stub store.
+//     one, via simulated clicks, observed through the stub store; deleting
+//     clears the server's keyring slot.
 //   - the persist debounce: a field edit does not persist until the
 //     debounce pause, and a window close flushes pending field and API
 //     key writes.
@@ -261,7 +262,8 @@ async function main() {
             `before ${beforeAdd}, after ${afterAdd}`);
 
         section('delete button');
-        const beforeDel = readConfig(EXT).servers.length;
+        const beforeList = readConfig(EXT).servers;
+        const beforeDel = beforeList.length;
         // After the add re-render the live rows are the newest; take the most
         // recently recorded delete button so we click a live one, not a stale.
         const delBtn = buttons
@@ -278,9 +280,18 @@ async function main() {
         }
         check('delete click does not throw', delThrew === null,
             delThrew ? delThrew.message : '');
-        const afterDel = readConfig(EXT).servers.length;
-        check('delete click removes one server', afterDel === beforeDel - 1,
-            `before ${beforeDel}, after ${afterDel}`);
+        const afterDel = readConfig(EXT).servers;
+        check('delete click removes one server',
+            afterDel.length === beforeDel - 1,
+            `before ${beforeDel}, after ${afterDel.length}`);
+        // Deleting a server must clear its keyring entry: nothing else ever
+        // removes one, and a re-added server gets a fresh id and slot, so
+        // the key would otherwise stay stored forever.
+        const gone = beforeList.find(e => !afterDel.some(a => a.id === e.id));
+        check('deleted server clears its keyring slot',
+            Boolean(gone)
+            && keyringWrites.some(w => w.cleared && w.slot === gone.keySlot),
+            JSON.stringify(keyringWrites.filter(w => w.cleared)));
 
         section('field-edit debounce');
         // The most recent Name row belongs to the last render, i.e. to the

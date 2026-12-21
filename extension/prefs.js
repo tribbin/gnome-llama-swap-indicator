@@ -18,7 +18,7 @@ import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration } from './js/config.js';
-import { getKey, setKey } from './js/keyring.js';
+import { getKey, setKey, clearKey } from './js/keyring.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -162,9 +162,16 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         };
 
         const remove = (index) => {
-            servers.splice(index, 1);
+            const [gone] = servers.splice(index, 1);
             flushPersist();
             renderServers();
+            // Drop the deleted server's keyring entry: nothing else removes
+            // one, and a re-added server gets a fresh id and slot, so the
+            // key would otherwise stay stored forever. No key-generation
+            // bump: the shell rebuilds on the config change and the slot's
+            // cache entry expires on its own.
+            if (gone)
+                clearKey(gone.keySlot);
         };
 
         const addServer = () => {
