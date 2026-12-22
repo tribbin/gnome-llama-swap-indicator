@@ -46,13 +46,32 @@
     <key name="trusted-hosts" type="as">
       <summary>Hosts trusted over plain HTTP</summary>
       <description>
-        Hostnames the user approved for plaintext-HTTP routes. An enabled entry
-        with an API key whose URL is plain HTTP to a non-loopback host that is
-        not on this list is blocked: the extension sends it no traffic at all
-        until the user approves the host. Managed by the route approval dialog;
-        hosts stay listed after a server entry is deleted.
+        Hostnames the user approved even though the system cannot verify the
+        route. Two gates read this list: a plaintext-HTTP route with an API
+        key to an unapproved non-loopback host is blocked, and an HTTPS send
+        whose handshake fails verification on an unapproved host is rejected
+        (self-signed or private CA certificate). Approval is a per-host
+        endorsement covering both. Managed by the approval dialogs; hosts
+        stay listed after a server entry is deleted.
       </description>
       <default>[]</default>
+    </key>
+
+    <key name="tls-observations" type="s">
+      <summary>Observed HTTPS certificate states the shell recorded</summary>
+      <description>
+        JSON map of server entry id to the observed certificate state of
+        the last /running handshake for that entry: { flags } are the
+        certificate verification flags (GTlsCertificateFlags), plus the
+        presenting host and the certificate's subject, issuer and expiry
+        when known. A best-effort observation cache that drives the
+        settings certificate badge and approval dialog, not user config:
+        the shell writes it when the record changes, prefs reads it per
+        render and ignores a record whose host does not match the entry,
+        and a record for a removed entry is invisible because prefs builds
+        rows from the server list.
+      </description>
+      <default>''</default>
     </key>
 
     <key name="reported-proxy-hosts" type="s">

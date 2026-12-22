@@ -17,6 +17,11 @@
 //                               the approval dialog's heading, body and
 //                               confirm label, shared by the Shell menu
 //                               dialog and the prefs dialogs
+//   isHttpsUrl(url)             whether the URL's scheme is https
+//   tlsCertReason(errors)       GTlsCertificateFlags to the certificate
+//                               problem's reason and badge text
+//   tlsTrustDialogCopy(host, routeLine, cert, reason)
+//                               the certificate approval dialog's copy
 
 // The scheme and authority of an http(s) URL, or null. Hand-parsed: this GJS
 // build exposes no URL class and no Soup.URI. Case-insensitive scheme.
@@ -123,5 +128,92 @@ export function trustDialogCopy(host, routeLine) {
             + 'Only approve routes you control or trust, such as a LAN or '
             + 'VPN.',
         confirm: `I trust this route to ${host}`,
+    };
+}
+
+// Whether a URL's scheme is https. The certificate gate only applies to
+// https; plain http is the plaintext gate's territory.
+export function isHttpsUrl(url) {
+    const parsed = parseHttpUrl(url);
+    return Boolean(parsed) && parsed.scheme === 'https';
+}
+
+// GTlsCertificateFlags bit values (Gio.TlsCertificateFlags). The constants
+// are spelled out so the harness can pin the mapping without a Gio import.
+const TLS_UNKNOWN_CA = 1;
+const TLS_BAD_IDENTITY = 2;
+const TLS_NOT_ACTIVATED = 4;
+const TLS_EXPIRED = 8;
+const TLS_REVOKED = 16;
+const TLS_INSECURE = 32;
+
+// ownCa is an unknown or self-signed CA and nothing else: approval means
+// that case, so it has no badge. Several flags report the first specific
+// problem, which outranks UNKNOWN_CA.
+export function tlsCertReason(errors) {
+    if (typeof errors !== 'number' || errors === 0)
+        return { verified: true, ownCa: false, reason: null, badge: null };
+    if (errors === TLS_UNKNOWN_CA)
+        return { verified: false, ownCa: true, reason: 'unknown CA',
+                 badge: null };
+    const problems = [
+        [TLS_EXPIRED, 'expired', 'Certificate expired'],
+        [TLS_BAD_IDENTITY, 'hostname mismatch', 'Hostname mismatch'],
+        [TLS_NOT_ACTIVATED, 'not yet valid', 'Certificate not yet valid'],
+        [TLS_REVOKED, 'revoked', 'Certificate revoked'],
+        [TLS_INSECURE, 'insecure', 'Insecure certificate'],
+    ];
+    for (const [bit, reason, badge] of problems) {
+        if (errors & bit)
+            return { verified: false, ownCa: false, reason, badge };
+    }
+    // GENERIC_ERROR or a flag this build does not know: still a problem
+    // worth naming, just not one with a precise phrase.
+    return { verified: false, ownCa: false, reason: 'unknown error',
+             badge: 'Certificate problem' };
+}
+
+// The reason phrases tlsCertReason produces, mapped to the clause the
+// approval dialog leads with. The unknown-CA case keeps the homelab
+// framing; the others name the actual problem, which the menu row and
+// the record already show.
+const TLS_REASON_CLAUSES = {
+    'unknown CA': 'it is self-signed or issued by a private CA, like a '
+        + 'Tailscale or homelab setup',
+    expired: 'it has expired',
+    'hostname mismatch': 'its hostname does not match the certificate',
+    'not yet valid': 'it is not yet valid',
+    revoked: 'it has been revoked',
+    insecure: 'the system flags it as insecure',
+    'unknown error': 'the system does not say why',
+};
+
+// reason selects the opening clause. Unknown CA keeps the homelab framing;
+// every other reason names the actual problem. The body also says approval
+// allows plain HTTP, because both gates share one list.
+export function tlsTrustDialogCopy(host, routeLine, cert, reason) {
+    const c = cert || {};
+    const details = [];
+    if (c.subject)
+        details.push(`Certificate: ${c.subject}`);
+    if (c.issuer)
+        details.push(`Issued by: ${c.issuer}`);
+    if (c.notAfter)
+        details.push(`Valid until: ${c.notAfter}`);
+    const detailBlock = details.length ? `\n${details.join('\n')}\n` : '';
+    const clause = TLS_REASON_CLAUSES[reason] || 'the system does not say why';
+    return {
+        heading: `Trust the certificate for ${host}?`,
+        body: `${routeLine}\n${detailBlock}\n`
+            + `The system trust store does not verify this certificate: `
+            + `${clause}. The connection stays encrypted, but anyone on `
+            + 'the route could impersonate the server and read or alter '
+            + 'your traffic, including your API key.\n\n'
+            + 'Approving trusts whatever certificate this host presents, '
+            + 'until you forget it, and also allows plain-HTTP routes to '
+            + 'this host: both gates share one trusted list. Only approve '
+            + 'hosts you control or trust, such as a LAN, VPN or '
+            + 'Tailscale network.',
+        confirm: `I trust this host's certificate`,
     };
 }

@@ -31,6 +31,7 @@ import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 import { splitSse, parseEnvelope, backoffMs,
          STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
+import { openRequest } from './route.js';
 
 // Append b to a, returning a new buffer. get_data() yields a Uint8Array on
 // this build; the guard keeps a plain ArrayBuffer working too.
@@ -49,6 +50,8 @@ const BUFFER_CAP = 65536;
 export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
+    //   trustedHosts        trusted-host list for the gates in route.js
+    //   onBlocked()         the plaintext gate refused this connect
     //   addTimeout(sec, cb) manager timer helper, seconds
     //   sessionTimeoutS     session lifetime override in seconds (tests)
     //   onEvent(type, data) one parsed event
@@ -120,20 +123,27 @@ export class EventStream {
         getKey(key => {
             if (this._stopped || this._unsupported)
                 return;
-            const session = this._session = new Soup.Session();
-            // Bounded lifetime (see STREAM_SESSION_TIMEOUT_S).
-            session.timeout = this._opts.sessionTimeoutS
-                || STREAM_SESSION_TIMEOUT_S;
-            const msg = Soup.Message.new('GET', this._url);
-            if (!msg) {
+            const req = openRequest('GET', this._url, key,
+                this._opts.trustedHosts);
+            if (req.blocked) {
+                // The indicator renders the block and restarts this stream
+                // when the route is allowed again. Do not reconnect meanwhile.
+                if (this._opts.onBlocked)
+                    this._opts.onBlocked();
+                return;
+            }
+            if (!req.message) {
                 // Unparseable URL: the poll loop reports bad-url; nothing to
                 // stream. Stop rather than spin.
                 this._unsupported = true;
                 this._reportUnsupported();
                 return;
             }
-            if (key)
-                msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+            const session = this._session = new Soup.Session();
+            // Bounded lifetime (see STREAM_SESSION_TIMEOUT_S).
+            session.timeout = this._opts.sessionTimeoutS
+                || STREAM_SESSION_TIMEOUT_S;
+            const msg = req.message;
             this._cancellable = new Gio.Cancellable();
             session.send_async(msg, GLib.PRIORITY_DEFAULT, this._cancellable,
                 (src, result) => {

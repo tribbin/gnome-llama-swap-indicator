@@ -13,9 +13,12 @@
 // migration persists so the generated entry id (the keyring slot) is stable
 // across reads and processes.
 //
-// Two trust keys back the plaintext-route gate (js/trust.js): `trusted-hosts`
-// is the user-approved host list, and `reported-proxy-hosts` is the shell's
-// observation cache of untrusted proxy hosts it skipped.
+// Three keys back the route gates (js/trust.js): `trusted-hosts` is the
+// user-approved host list both gates read (plaintext routes and
+// unverified HTTPS certificates), `tls-observations` is the shell's
+// observation cache of certificate verification flags the settings badge
+// reads, and `reported-proxy-hosts` is the shell's observation cache of
+// untrusted proxy hosts it skipped.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
@@ -46,6 +49,7 @@ export const DEFAULTS = {
     pollSeconds: 5,
     keyGeneration: 0,
     trustedHosts: [],
+    tlsObservations: {},
     reportedProxyHosts: {},
 };
 
@@ -56,6 +60,7 @@ function safeDefaults() {
         ...DEFAULTS,
         servers: [],
         trustedHosts: [],
+        tlsObservations: {},
         reportedProxyHosts: {},
     };
 }
@@ -175,6 +180,35 @@ function parseProxyMap(raw) {
     }
 }
 
+// The TLS observation map (JSON object entryId -> observed certificate
+// state). Same corrupt-reads-as-empty rule as the proxy map. Values
+// normalise to { flags, host?, subject?, issuer?, notAfter? }: the shell
+// writes the presenting host and the certificate details so the prefs
+// approval dialog can name the certificate without a handshake, and a
+// record for another host (a URL edit since the observation) can be
+// recognised and ignored; an earlier build wrote a bare flags number,
+// which normalises to { flags }. Anything else drops out.
+function parseTlsObservations(raw) {
+    const m = parseProxyMap(raw);
+    const out = {};
+    for (const [id, v] of Object.entries(m)) {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+            out[id] = { flags: v };
+            continue;
+        }
+        if (v && typeof v === 'object' && typeof v.flags === 'number'
+                && Number.isFinite(v.flags)) {
+            const rec = { flags: v.flags };
+            for (const k of ['host', 'subject', 'issuer', 'notAfter']) {
+                if (typeof v[k] === 'string' && v[k])
+                    rec[k] = v[k];
+            }
+            out[id] = rec;
+        }
+    }
+    return out;
+}
+
 // ---- GSettings store -----------------------------------------------------
 
 function readSettingsConfig(extensionPath) {
@@ -212,6 +246,7 @@ function readSettingsConfig(extensionPath) {
         pollSeconds: s.get_int('poll-seconds'),
         keyGeneration: s.get_int('key-generation'),
         trustedHosts: stringList(s.get_strv('trusted-hosts')),
+        tlsObservations: parseTlsObservations(s.get_string('tls-observations')),
         reportedProxyHosts: parseProxyMap(s.get_string('reported-proxy-hosts')),
     };
 }
@@ -236,8 +271,9 @@ export function readConfig(extensionPath) {
 }
 
 // Write a patch of fields. `servers` replaces the whole list (entries are
-// normalised on the way in); pollSeconds, keyGeneration, trustedHosts and
-// reportedProxyHosts are single values. Returns the resulting config.
+// normalised on the way in); pollSeconds, keyGeneration, trustedHosts,
+// tlsObservations and reportedProxyHosts are single values. Returns the
+// resulting config.
 export function writeConfig(extensionPath, patch) {
     if (extensionPath) {
         const s = loadSettings(extensionPath);
@@ -252,6 +288,9 @@ export function writeConfig(extensionPath, patch) {
                     s.set_int('key-generation', patch.keyGeneration);
                 if ('trustedHosts' in patch)
                     s.set_strv('trusted-hosts', patch.trustedHosts);
+                if ('tlsObservations' in patch)
+                    s.set_string('tls-observations',
+                        JSON.stringify(patch.tlsObservations));
                 if ('reportedProxyHosts' in patch)
                     s.set_string('reported-proxy-hosts',
                         JSON.stringify(patch.reportedProxyHosts));
@@ -316,12 +355,48 @@ export function writeReportedProxyHosts(extensionPath, map) {
     }
 }
 
+// The TLS observation cache: a JSON map entryId -> the observed certificate
+// state { flags, subject?, issuer?, notAfter? } of the last /running
+// handshake, read by the prefs row badge and approval dialog. Best-effort
+// cache, not user config; the shell read-modify-writes one entry at a time
+// when the observed flags change. Any failure reads as an empty map.
+export function readTlsObservations(extensionPath) {
+    if (extensionPath) {
+        const s = loadSettings(extensionPath);
+        if (s) {
+            try {
+                return parseTlsObservations(s.get_string('tls-observations'));
+            } catch (e) {
+                logError(e,
+                    'llama-swap-indicator: TLS cache read failed');
+            }
+        }
+    }
+    return {};
+}
+
+export function writeTlsObservations(extensionPath, map) {
+    if (extensionPath) {
+        const s = loadSettings(extensionPath);
+        if (s) {
+            try {
+                s.set_string('tls-observations', JSON.stringify(map));
+                return;
+            } catch (e) {
+                logError(e,
+                    'llama-swap-indicator: TLS cache write failed');
+            }
+        }
+    }
+}
+
 // Subscribe to config changes. cb receives the new config and the GSettings
 // key that changed (so the shell can tell an API key bump from a structural
 // edit). Returns an unsubscribe function (no-op when GSettings is unavailable).
 //
-// reported-proxy-hosts is deliberately not watched: the shell writes it as
-// part of its own polling, and a rebuild per write would be a feedback loop.
+// The observation caches (reported-proxy-hosts, tls-observations) are
+// deliberately not watched: the shell writes them as part of its own
+// polling, and a rebuild per write would be a feedback loop.
 export function onChange(extensionPath, cb) {
     if (!extensionPath)
         return () => {};

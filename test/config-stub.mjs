@@ -22,6 +22,7 @@ let state = {
     pollSeconds: 5,
     keyGeneration: 0,
     trustedHosts: [],
+    tlsObservations: {},
     reportedProxyHosts: {},
 };
 
@@ -45,6 +46,8 @@ export function writeConfig(_extensionPath, patch) {
         state.keyGeneration = patch.keyGeneration;
     if ('trustedHosts' in patch)
         state.trustedHosts = clone(patch.trustedHosts);
+    if ('tlsObservations' in patch)
+        state.tlsObservations = clone(patch.tlsObservations);
     if ('reportedProxyHosts' in patch)
         state.reportedProxyHosts = clone(patch.reportedProxyHosts);
     return clone(state);
@@ -55,6 +58,13 @@ export function writeConfig(_extensionPath, patch) {
 // can seed a recorded proxy host and watch approvals clear it.
 export function readReportedProxyHosts(_extensionPath) {
     return clone(state.reportedProxyHosts || {});
+}
+
+// The TLS observation cache: the real module reads the dconf key; the stub
+// keeps the same map in the store state so the harness can seed observed
+// certificate flags and watch the row badge follow.
+export function readTlsObservations(_extensionPath) {
+    return clone(state.tlsObservations || {});
 }
 
 export function writeReportedProxyHosts(_extensionPath, map) {
@@ -93,6 +103,7 @@ export function simulateExternalChange(extensionPath, patch) {
         pollSeconds: 'poll-seconds',
         keyGeneration: 'key-generation',
         trustedHosts: 'trusted-hosts',
+        tlsObservations: 'tls-observations',
         reportedProxyHosts: 'reported-proxy-hosts',
     };
     for (const field of Object.keys(patch)) {

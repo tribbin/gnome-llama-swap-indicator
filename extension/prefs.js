@@ -12,11 +12,14 @@
 // panel on every keystroke. The shell picks the writes up through its
 // config onChange hook.
 //
-// The trusted-route UI (js/trust.js) covers the plaintext-HTTP gate: a
-// blocked server row grays its title and shows an "Approve route" button
-// opening the approval dialog; the "Trusted plaintext hosts" group lists
-// approved hosts with a Forget button; a server whose reported proxy host
-// was skipped gets an approval row of its own.
+// The trusted-route UI (js/trust.js) backs the route gates: a blocked
+// server row (plaintext, or an unverified HTTPS certificate) grays its
+// title and shows an "Approve route" button opening the matching
+// approval dialog; the certificate row is fed by the shell's
+// tls-observations record, since prefs sends no HTTP. The "Trusted
+// hosts" group lists approved hosts with a Forget button and serves
+// both gates; a server whose reported proxy host was skipped gets an
+// approval row of its own.
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
@@ -25,9 +28,11 @@ import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration, readReportedProxyHosts,
-         writeReportedProxyHosts, onChange } from './js/config.js';
+         writeReportedProxyHosts, readTlsObservations, onChange }
+    from './js/config.js';
 import { getKey, setKey, clearKey } from './js/keyring.js';
-import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy }
+import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
+         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
     from './js/trust.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
@@ -100,9 +105,11 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // renderServers so a re-render never leaves a stale handle.
         const routeStates = new Map();
 
-        // Set one server row's badge, approve button and gray title from
-        // the gate decision. In place, never a re-render: a key edit or URL
-        // edit must not drop focus out of the entry.
+        // Set one server row's badges, approve button and gray title from
+        // the gate decisions. In place, never a re-render: a key edit or
+        // URL edit must not drop focus out of the entry. st.mode records
+        // which gate blocks the row ('plain', 'tls', or null), so the
+        // approve button opens the matching dialog.
         const refreshRouteState = (entry) => {
             const st = routeStates.get(entry.id);
             if (!st)
@@ -110,19 +117,40 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             getKey(entry.keySlot, key => {
                 const decision = blockDecision(entry.url, Boolean(key),
                     trustedHosts);
+                // A record for another host must not decide this row. Prefs
+                // cannot handshake, so a missing record shows nothing.
+                const tlsHost = isHttpsUrl(entry.url)
+                    ? hostFromUrl(entry.url) : null;
+                const rec = (st.tlsRecord && st.tlsRecord.host === tlsHost)
+                    ? st.tlsRecord : null;
+                // The approve button reads this host-matched record.
+                st.tlsRecord = rec;
+                const tlsBlocked = tlsHost !== null && rec
+                    && rec.flags !== 0 && !isTrusted(tlsHost, trustedHosts);
+                st.mode = tlsBlocked ? 'tls'
+                    : (decision.blocked ? 'plain' : null);
                 st.warnBadge.set_visible(decision.warning && !decision.blocked);
-                st.approveBtn.set_visible(decision.blocked);
-                // A blocked row grays its title: the entry is set aside
-                // until approved.
-                if (decision.blocked)
+                st.approveBtn.set_visible(st.mode !== null);
+                if (st.mode)
+                    st.approveBtn.set_tooltip_text(
+                        st.mode === 'tls'
+                            ? 'Review and approve this HTTPS certificate'
+                            : 'Review and approve this plain-HTTP route');
+                if (st.mode)
                     st.row.add_css_class('route-blocked');
                 else
                     st.row.remove_css_class('route-blocked');
+                // Same tlsCertReason text as the menu badge.
+                const tls = tlsCertReason(rec ? rec.flags : null);
+                const showTls = st.mode === null && tlsHost !== null
+                    && isTrusted(tlsHost, trustedHosts)
+                    && Boolean(tls.badge);
+                st.tlsBadge.set_visible(showTls);
+                if (showTls)
+                    st.tlsBadgeLabel.set_label(tls.badge);
             });
         };
 
-        // Add a host to the trusted list, deduplicated case-insensitively,
-        // and persist immediately.
         const addTrustedHost = (host) => {
             const h = (host || '').toLowerCase();
             if (!h || isTrusted(h, trustedHosts))
@@ -131,11 +159,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             writeConfig(extPath, { trustedHosts });
         };
 
-        // The approval dialog, one generic shape for both the configured
-        // server and a proxy host the server reports. onConfirm runs only
-        // on the trust response.
-        const openTrustDialog = (host, routeLine, onConfirm) => {
-            const copy = trustDialogCopy(host, routeLine);
+        // One dialog for both gates and the proxy row. onTrust runs after
+        // the host is added.
+        const openTrustDialog = (copy, host, onTrust) => {
             const dialog = new Adw.MessageDialog({
                 transient_for: window,
                 modal: true,
@@ -145,16 +171,38 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             dialog.add_response('cancel', 'Cancel');
             dialog.add_response('trust', copy.confirm);
             dialog.connect('response', (d, response) => {
+                d.destroy();
                 if (response === 'trust') {
                     addTrustedHost(host);
-                    d.destroy();
-                    if (onConfirm)
-                        onConfirm();
-                } else {
-                    d.destroy();
+                    if (onTrust)
+                        onTrust();
                 }
             });
             dialog.present();
+        };
+
+        // The certificate approval dialog: the prefs-side counterpart of
+        // the Shell menu dialog for a blocked HTTPS row. The certificate
+        // details come from the shell's observation record; a record
+        // without them reads sparse, never broken.
+        const openTlsTrustDialog = (entry, rec) => {
+            const host = hostFromUrl(entry.url);
+            if (!host)
+                return;
+            openTrustDialog(
+                tlsTrustDialogCopy(host, `Server URL: ${entry.url}`, {
+                    subject: (rec && rec.subject) || null,
+                    issuer: (rec && rec.issuer) || null,
+                    notAfter: (rec && rec.notAfter) || null,
+                }, tlsCertReason(rec ? rec.flags : null).reason),
+                host,
+                () => {
+                    // The row updates in place through the same evaluation
+                    // a key edit uses; renderTrustedHosts adds the host to
+                    // the list group.
+                    refreshRouteState(entry);
+                    renderTrustedHosts();
+                });
         };
 
         // Config writes: field edits are debounced so a burst of typing
@@ -232,13 +280,14 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             dropHintCssAdded = true;
         }
         if (!warnTintCssAdded) {
-            // The plaintext tint, and the blocked marking. The expander
-            // row's title label carries the `title` class inside the row's
-            // header, which is what the gray scopes to; #9a9996 is the
-            // theme's insensitive text color.
+            // The plaintext and certificate tints, and the blocked marking.
+            // The expander row's title label carries the `title` class
+            // inside the row's header, which is what the gray scopes to;
+            // #9a9996 is the theme's insensitive text color.
             const warnTintCss = new Gtk.CssProvider();
             warnTintCss.load_from_string(
                 '.plaintext-warning { color: #cd9309; }'
+                + '.tls-warning { color: #cd9309; }'
                 + '.route-blocked label.title { color: #9a9996; }');
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(), warnTintCss,
@@ -279,7 +328,26 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         };
         addBtn.connect('clicked', addServer);
 
-        const buildServerRow = (entry, index, proxyMap) => {
+        // A yellow warning badge for the row suffixes: icon + label, the
+        // plaintext badge static, the certificate one's label set per
+        // observation. Both gates share the look and the #cd9309 tint;
+        // the CSS classes stay separate so the rows remain addressable.
+        const makeWarningBadge = (tooltip, cssClass, text) => {
+            const badge = new Gtk.Box({
+                spacing: 4,
+                valign: Gtk.Align.CENTER,
+                tooltip_text: tooltip,
+            });
+            badge.append(new Gtk.Image({
+                icon_name: 'dialog-warning-symbolic',
+            }));
+            const label = new Gtk.Label({ label: text || '' });
+            badge.append(label);
+            badge.add_css_class(cssClass);
+            return { badge, label };
+        };
+
+        const buildServerRow = (entry, index, proxyMap, tlsObs) => {
             const isNew = !entry.name && !entry.url;
             const row = new Adw.ExpanderRow({
                 title: isNew ? 'New server' : displayName(entry),
@@ -312,36 +380,58 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
 
             // Adw places the last suffix closest to the title. Keep this
             // after the switch and trash so neither control is displaced.
-            // The yellow badge (plaintext warning) and the approve button
-            // are never visible at once; refreshRouteState decides which
-            // shows, once the key read lands.
-            const warnBadge = new Gtk.Box({
-                spacing: 4,
-                valign: Gtk.Align.CENTER,
-                tooltip_text: 'Plain HTTP sends the API key and prompts '
-                    + 'unencrypted.',
-            });
-            warnBadge.append(new Gtk.Image({
-                icon_name: 'dialog-warning-symbolic',
-            }));
-            warnBadge.append(new Gtk.Label({ label: 'Unencrypted' }));
-            warnBadge.add_css_class('plaintext-warning');
+            // The yellow badges (plaintext warning, certificate warning)
+            // and the approve button are never visible at once; the two
+            // badges are mutually exclusive by scheme. refreshRouteState
+            // decides which shows, once the key read lands.
+            const warnBadge = makeWarningBadge(
+                'Plain HTTP sends the API key and prompts unencrypted.',
+                'plaintext-warning', 'Unencrypted').badge;
+
+            // The certificate warning badge: same yellow, label is the
+            // observed certificate problem. refreshRouteState sets the text
+            // and visibility (the label comes from the same tlsCertReason
+            // the menu badge uses); created hidden, no observation yet.
+            const tlsWarn = makeWarningBadge(
+                'The server\'s HTTPS certificate is not '
+                + 'verified by the system trust store.',
+                'tls-warning', '');
+            const tlsBadge = tlsWarn.badge;
+            const tlsBadgeLabel = tlsWarn.label;
+            tlsBadge.set_visible(false);
+
+            // The record the shell last observed for this entry's
+            // certificate ({ flags, subject?, issuer?, notAfter? }); null
+            // until observed.
+            const tlsRecord = (tlsObs && tlsObs[entry.id]) || null;
 
             const approveBtn = new Gtk.Button({
                 label: 'Approve route',
                 tooltip_text: 'Review and approve this plain-HTTP route',
             });
             approveBtn.add_css_class('flat');
+            // One button for both gates: refreshRouteState records which
+            // one blocks the row (st.mode), and the click opens the
+            // matching dialog. Hidden until the first evaluation lands,
+            // like the badges.
+            approveBtn.set_visible(false);
             approveBtn.connect('clicked', () => {
+                const st = routeStates.get(entry.id);
+                if (st && st.mode === 'tls') {
+                    openTlsTrustDialog(entry, st.tlsRecord);
+                    return;
+                }
                 const host = hostFromUrl(entry.url);
                 if (!host)
                     return;
-                openTrustDialog(host, `Server URL: ${entry.url}`, () => {
-                    // The row turns yellow through the same in-place
-                    // evaluation a key edit uses.
-                    refreshRouteState(entry);
-                    renderTrustedHosts();
-                });
+                openTrustDialog(
+                    trustDialogCopy(host, `Server URL: ${entry.url}`),
+                    host, () => {
+                        // The row turns yellow through the same in-place
+                        // evaluation a key edit uses.
+                        refreshRouteState(entry);
+                        renderTrustedHosts();
+                    });
             });
 
             // Drop target for reordering: dropping onto this row moves the
@@ -395,7 +485,11 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             row.add_suffix(deleteBtn);
             row.add_suffix(approveBtn);
             row.add_suffix(warnBadge);
-            routeStates.set(entry.id, { row, warnBadge, approveBtn });
+            row.add_suffix(tlsBadge);
+            routeStates.set(entry.id, {
+                row, warnBadge, approveBtn,
+                tlsBadge, tlsBadgeLabel, tlsRecord, mode: null,
+            });
 
             // The row header and subtitle mirror the name and URL. The list
             // is not re-rendered mid-edit (that would rebuild the row and
@@ -451,9 +545,11 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 });
                 proxyApprove.add_css_class('flat');
                 proxyApprove.connect('clicked', () => {
-                    openTrustDialog(proxyHost,
-                        `Server "${displayName(entry)}" reports this host `
-                        + `as its metrics proxy (${entry.url}).`, () => {
+                    openTrustDialog(
+                        trustDialogCopy(proxyHost,
+                            `Server "${displayName(entry)}" reports this host `
+                            + `as its metrics proxy (${entry.url}).`),
+                        proxyHost, () => {
                             // Clear the record; the shell re-records it only
                             // if the server reports the host again while it
                             // is still untrusted.
@@ -534,15 +630,17 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             serverRows = [];
             serverRowIds = [];
             routeStates.clear();
-            // The proxy records are the shell's observation cache: read them
-            // fresh per render so an approval or a new skip shows up.
+            // The proxy records and the TLS observations are the shell's
+            // observation caches: read them fresh per render so an approval
+            // or a new skip shows up.
             const proxyMap = readReportedProxyHosts(extPath);
+            const tlsObs = readTlsObservations(extPath);
             // Take the add button out so it can be re-appended below the rows
             // and stay last.
             if (addBtn.get_parent())
                 serverGroup.remove(addBtn);
             servers.forEach((entry, index) => {
-                const row = buildServerRow(entry, index, proxyMap);
+                const row = buildServerRow(entry, index, proxyMap, tlsObs);
                 if (entry.id === expandId) {
                     row.set_expanded(true);
                     expandId = null;
@@ -557,15 +655,20 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         };
         renderServers();
 
-        // ---- trusted plaintext hosts --------------------------------------
-        // The global approval list the gate reads. Forgetting a host also
-        // clears the recorded proxy entries for it; the shell re-records one
-        // only if a server still reports the (now untrusted) host.
+        // ---- trusted hosts --------------------------------------------------
+        // The global approval list both gates read: plaintext routes and
+        // unverified HTTPS certificates. Certificate approval happens on
+        // the server row (fed by the shell's tls-observations record);
+        // this group only lists and forgets. Forgetting a host also
+        // clears the recorded proxy entries for it; the shell re-records
+        // one only if a server still reports the (now untrusted) host.
         const trustGroup = new Adw.PreferencesGroup({
-            title: 'Trusted plaintext hosts',
-            description: 'Hosts you approved for plain-HTTP routes. A '
-                + 'server with an API key on an unapproved plain-HTTP host '
-                + 'is blocked until you approve it.',
+            title: 'Trusted hosts',
+            description: 'Hosts you approved even though the system cannot '
+                + 'verify the route: plain-HTTP hosts, and HTTPS hosts with '
+                + 'a self-signed or private-CA certificate. An entry on an '
+                + 'unapproved host is blocked until you approve it (plain '
+                + 'HTTP only when it would carry an API key).',
         });
         page.add(trustGroup);
 

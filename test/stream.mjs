@@ -174,8 +174,12 @@ async function main() {
             sessionTimeoutS: 1,
             onClose: err => closes.push(err),
         });
-        const ls = new LogStream(`${base}/logs/stream/x?no-history`,
-            cb => cb(null), addTimeout, line => lines.push(line), 1);
+        const ls = new LogStream(`${base}/logs/stream/x?no-history`, {
+            getKey: cb => cb(null),
+            addTimeout,
+            onLine: line => lines.push(line),
+            sessionTimeoutS: 1,
+        });
         es.start();
         ls.start();
         // Two timeout cycles (1 s timeout + 1 s backoff): after ~4 s both

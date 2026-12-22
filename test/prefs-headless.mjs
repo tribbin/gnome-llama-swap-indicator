@@ -401,10 +401,11 @@ async function main() {
         check('warning badge present in the row header', Boolean(badge));
         const rowSuffixes = suffixes.filter(p => p.row === expander)
             .map(p => p.widget);
-        check('approve button, badge, trash and switch as suffixes',
-            rowSuffixes.length === 4
+        check('approve button, badges, trash and switch as suffixes',
+            rowSuffixes.length === 5
             && rowSuffixes[2].get_label() === 'Approve route'
-            && rowSuffixes[3] === badge);
+            && rowSuffixes[3] === badge
+            && rowSuffixes[4].has_css_class('tls-warning'));
         check('badge sits ahead of the approve button',
             Boolean(badge) && badge.get_next_sibling() === rowSuffixes[2]);
         // The label states the exposure without a hover.
@@ -565,7 +566,7 @@ async function main() {
             && Boolean(approveBtn2) && approveBtn2.get_visible() === false
             && !gateRow.has_css_class('route-blocked'));
         const trustRow = groupAdds
-            .filter(g => g.group.title === 'Trusted plaintext hosts'
+            .filter(g => g.group.title === 'Trusted hosts'
                 && g.widget instanceof Adw.ActionRow
                 && g.widget.title === 'gate-test.invalid').pop();
         check('the trusted-hosts group lists the host', Boolean(trustRow));
@@ -667,11 +668,147 @@ async function main() {
         check('the yellow badge shows after the external approval',
             Boolean(syncWarn) && syncWarn.get_visible() === true);
         const syncTrustRow = groupAdds
-            .filter(g => g.group.title === 'Trusted plaintext hosts'
+            .filter(g => g.group.title === 'Trusted hosts'
                 && g.widget instanceof Adw.ActionRow
                 && g.widget.title === 'sync-test.invalid').pop();
         check('the trusted-hosts group lists the externally approved host',
             Boolean(syncTrustRow));
+
+        section('certificate warning badge: the approved-host state');
+        // The shell records the observed certificate flags in the
+        // observation cache; the row shows the badge for an approved HTTPS
+        // host whose problem is not an unknown CA, with the label from the
+        // same tlsCertReason the menu badge uses.
+        const tlsRowServer = normalizeEntry({ id: 'tls-row-1',
+            name: 'TLS row server', url: 'https://tls-row.invalid:8443/' });
+        writeConfig(EXT, { servers: [tlsRowServer], trustedHosts: [],
+            tlsObservations: { 'tls-row-1': { flags: 3,
+                host: 'tls-row.invalid' } },
+            reportedProxyHosts: {} });
+        const tlsBadgeWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(tlsBadgeWin);
+        await pump(200);
+        const tlsRowBadge = badgeFor('tls-warning');
+        check('the certificate badge is hidden while the host is unapproved',
+            Boolean(tlsRowBadge) && tlsRowBadge.get_visible() === false);
+        simulateExternalChange(EXT, { trustedHosts: ['tls-row.invalid'] });
+        await pump(100);
+        check('the certificate badge shows after the host is approved',
+            Boolean(tlsRowBadge) && tlsRowBadge.get_visible() === true);
+        // The label comes from the same tlsCertReason the menu badge uses;
+        // GTK4 has no get_children, so walk the badge's widgets as the
+        // plaintext-badge check above does.
+        const tlsRowLabel = tlsRowBadge ? (() => {
+            for (let w = tlsRowBadge.get_first_child(); w;
+                    w = w.get_next_sibling())
+                if (w instanceof Gtk.Label)
+                    return w.get_label();
+            return null;
+        })() : null;
+        check('the badge label is the shared tlsCertReason text',
+            tlsRowLabel === 'Hostname mismatch', String(tlsRowLabel));
+
+        section('certificate warning badge: the hidden cases');
+        // An unknown-CA-only certificate is the endorsement the user chose:
+        // no badge even when trusted. A plaintext entry never shows the
+        // certificate badge, whatever the record says.
+        writeConfig(EXT, { servers: [tlsRowServer],
+            trustedHosts: ['tls-row.invalid'],
+            tlsObservations: { 'tls-row-1': { flags: 1,
+                host: 'tls-row.invalid' } },
+            reportedProxyHosts: {} });
+        const ownCaWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(ownCaWin);
+        await pump(200);
+        const ownCaBadge = badgeFor('tls-warning');
+        check('the badge stays hidden for an unknown-CA-only certificate',
+            Boolean(ownCaBadge) && ownCaBadge.get_visible() === false);
+        const httpRowServer = normalizeEntry({ id: 'http-row-1',
+            name: 'HTTP row server', url: 'http://http-row.invalid:9000/' });
+        writeConfig(EXT, { servers: [httpRowServer],
+            trustedHosts: ['http-row.invalid'],
+            tlsObservations: { 'http-row-1': { flags: 3,
+                host: 'http-row.invalid' } },
+            reportedProxyHosts: {} });
+        const httpRowWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(httpRowWin);
+        await pump(200);
+        const httpRowBadge = badgeFor('tls-warning');
+        check('the badge stays hidden on a plaintext entry',
+            Boolean(httpRowBadge) && httpRowBadge.get_visible() === false);
+
+        section('certificate gate: the blocked row in prefs');
+        // Full parity with the plaintext block: an unapproved HTTPS host
+        // with an observed unverified certificate gets the grayed title
+        // and an Approve route button; the button opens the certificate
+        // dialog, and approving adds the host to the shared list.
+        writeConfig(EXT, { servers: [tlsRowServer], trustedHosts: [],
+            tlsObservations: { 'tls-row-1': {
+                flags: 3, host: 'tls-row.invalid',
+                subject: 'CN=wrong.host.local',
+                issuer: 'CN=localhost', notAfter: '2027-12-21' } },
+            reportedProxyHosts: {} });
+        const tlsBlockWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(tlsBlockWin);
+        await pump(200);
+        const tlsBlockRow = expanderRows[expanderRows.length - 1];
+        check('the blocked HTTPS row is marked route-blocked',
+            Boolean(tlsBlockRow) && tlsBlockRow.has_css_class('route-blocked'));
+        const tlsApproveBtn = buttonFor('Approve route');
+        check('the approve button shows for the blocked HTTPS row',
+            Boolean(tlsApproveBtn) && tlsApproveBtn.get_visible() === true);
+        const tlsBlockBadge = badgeFor('tls-warning');
+        check('the certificate badge is hidden while the row is blocked',
+            Boolean(tlsBlockBadge) && tlsBlockBadge.get_visible() === false);
+        tlsApproveBtn.emit('clicked');
+        const tlsBlockDialog = dialogs.length
+            ? dialogs[dialogs.length - 1].dialog : null;
+        check('the certificate approval dialog opened', Boolean(tlsBlockDialog));
+        check('the dialog heading names the host',
+            Boolean(tlsBlockDialog)
+            && tlsBlockDialog.heading.includes('tls-row.invalid'),
+            tlsBlockDialog ? tlsBlockDialog.heading : 'no dialog');
+        check('the dialog body names the certificate from the record',
+            Boolean(tlsBlockDialog)
+            && tlsBlockDialog.body.includes('CN=wrong.host.local')
+            && tlsBlockDialog.body.includes('2027-12-21'),
+            tlsBlockDialog ? tlsBlockDialog.body : '');
+        const tlsBlockTrust = dialogs.slice().reverse()
+            .find(d => d.dialog === tlsBlockDialog && d.response === 'trust');
+        check('the dialog confirm button names the host',
+            Boolean(tlsBlockTrust)
+            && tlsBlockTrust.label === "I trust this host's certificate",
+            tlsBlockTrust ? tlsBlockTrust.label : 'no trust response');
+        tlsBlockDialog.emit('response', 'trust');
+        await pump(100);
+        check('approval adds the host to the trusted list',
+            readConfig(EXT).trustedHosts.includes('tls-row.invalid'),
+            JSON.stringify(readConfig(EXT).trustedHosts));
+        check('the row un-blocks after approval',
+            Boolean(tlsBlockRow)
+            && !tlsBlockRow.has_css_class('route-blocked'));
+        check('the row shows the certificate badge after approval',
+            Boolean(tlsBlockBadge) && tlsBlockBadge.get_visible() === true);
+
+        section('certificate gate: a record for another host is ignored');
+        // A URL edit since the observation leaves the record keyed to the
+        // old host; it must not decide the row (block or badge) or feed
+        // the dialog, until the shell observes the new host.
+        writeConfig(EXT, { servers: [tlsRowServer], trustedHosts: [],
+            tlsObservations: { 'tls-row-1': {
+                flags: 3, host: 'other.invalid' } },
+            reportedProxyHosts: {} });
+        const tlsMismatchWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(tlsMismatchWin);
+        await pump(200);
+        const tlsMismatchRow = expanderRows[expanderRows.length - 1];
+        check('a record for another host does not block the row',
+            Boolean(tlsMismatchRow)
+            && !tlsMismatchRow.has_css_class('route-blocked'));
+        const tlsMismatchBadge = badgeFor('tls-warning');
+        check('a record for another host shows no badge',
+            Boolean(tlsMismatchBadge)
+            && tlsMismatchBadge.get_visible() === false);
     } finally {
         // The config store is the in-memory stub, so there is nothing to
         // restore; only the monkey-patches and the generated file go.

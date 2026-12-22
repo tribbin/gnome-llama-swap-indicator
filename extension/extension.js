@@ -14,13 +14,18 @@
 // key), falling back to the direct backend port. HTTP is libsoup:
 // in-process and event-driven; only the sharing commands are subprocesses.
 //
-// The trusted-route gate (js/trust.js): an entry with an API key whose route
-// is plain HTTP to a non-loopback host that is not on the trusted list gets
-// zero traffic and a blocked panel state until the user approves the host,
-// from the menu or the prefs. The gate resolves inside every key read, so no
-// outbound path can bypass it, and the server-controlled proxy fallback is
-// gated on the proxy host, so a malicious server cannot point the keyed
-// metrics fetch at its own host.
+// The trusted-route gate (js/trust.js, applied by js/route.js): an entry
+// with an API key whose route is plain HTTP to a non-loopback host that is
+// not on the trusted list gets zero traffic and a blocked panel state until
+// the user approves the host, from the menu or the prefs. Every Soup message
+// is built in route.js, so no outbound path can attach the key and skip the
+// gate. The server-controlled proxy fallback is gated on the proxy host, so
+// a malicious server cannot point the keyed metrics fetch at its own host.
+//
+// The certificate gate lives in route.js too. accept-certificate accepts an
+// unverified chain only for the host libsoup is handshaking with, and only
+// when that host is on the same trusted list. A verified chain never fires
+// the signal. An unapproved host gets the plaintext block, with the reason.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -35,10 +40,14 @@ import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { readConfig, writeConfig, onChange, displayName, urlParses,
          isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
+         readTlsObservations, writeTlsObservations,
          dispose as disposeConfig } from './js/config.js';
 import { getKey, invalidate } from './js/keyring.js';
-import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy }
+import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
+         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
     from './js/trust.js';
+import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
+    from './js/route.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
@@ -142,6 +151,19 @@ class ServerIndicator {
         this._blocked = false;
         this._proxyRecorded = undefined;
         this._loggedProxyHosts = new Set();
+        // Certificate-gate state: _blockedKind tells the two gates apart
+        // (the plaintext block lifts in place when the key is removed; the
+        // certificate block lifts only on a rebuild, because re-evaluating
+        // it needs a fresh handshake). _tlsLastErrors is the certificate
+        // flags of the last observed /running handshake, and _tlsIssue the
+        // details of the block that tripped it, for the approval dialog.
+        // _tlsRecorded shadows the last tls-observations record this
+        // indicator wrote (serialized), so only real changes touch dconf.
+        this._blockedKind = 'plain';
+        this._tlsLastErrors = null;
+        this._tlsIssue = null;
+        this._tlsRecorded = undefined;
+        this._loggedRedirectHosts = new Set();
         // Polling: the gate tags attempts and supersedes them when a
         // snapshot applies; the heartbeat keeps the loop alive; the last
         // trigger rate-limits event polls.
@@ -178,28 +200,12 @@ class ServerIndicator {
         this._nameItem.label.style = NAME_STYLE_NORMAL;
         this._statusItem = this._makeDataRow('');
         this._warningItem = null;
+        this._tlsWarnItem = null;
+        this._tlsWarnLabel = null;
         this._approveItem = null;
         this._approveId = null;
         if (isPlaintextRemote(this._serverUrl)) {
-            this._warningItem = new PopupMenu.PopupBaseMenuItem(this._readOnly);
-            this._warningItem.track_hover = false;
-            this._warningItem.style = this._dataRowStyle
-                + ' margin-bottom: 6px; color: #cd9309;';
-            const badge = new St.BoxLayout({
-                x_expand: true,
-                x_align: Clutter.ActorAlign.CENTER,
-                style: 'spacing: 4px;',
-            });
-            badge.add_child(new St.Icon({
-                icon_name: 'dialog-warning-symbolic',
-                icon_size: 14,
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-            badge.add_child(new St.Label({
-                text: 'Unencrypted',
-                y_align: Clutter.ActorAlign.CENTER,
-            }));
-            this._warningItem.add_child(badge);
+            this._warningItem = this._makeWarningRow('Unencrypted').item;
 
             // The blocked state's action: a normal clickable menu item (like
             // Unload/Open Web UI), shown only while the gate blocks. It
@@ -213,14 +219,30 @@ class ServerIndicator {
             this._approveId = this._approveItem.connect('activate',
                 () => this._openTrustDialog());
             this._approveItem.actor.visible = false;
+        } else if (isHttpsUrl(this._serverUrl)) {
+            // An endorsement covers an unknown CA only. Expired and hostname
+            // mismatch keep this row until the certificate is fixed.
+            const tlsWarn = this._makeWarningRow('');
+            this._tlsWarnItem = tlsWarn.item;
+            this._tlsWarnLabel = tlsWarn.label;
+            this._tlsWarnItem.actor.visible = false;
+
+            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
+            this._approveItem.style = 'margin-bottom: 6px;';
+            this._approveId = this._approveItem.connect('activate',
+                () => this._openTlsTrustDialog());
+            this._approveItem.actor.visible = false;
         }
         this._statusItem.style = this._dataRowStyle
-            + (this._warningItem ? '' : ' margin-bottom: 6px;');
+            + (this._warningItem || this._tlsWarnItem
+                ? '' : ' margin-bottom: 6px;');
 
         menu.addMenuItem(this._nameItem);
         menu.addMenuItem(this._statusItem);
         if (this._warningItem)
             menu.addMenuItem(this._warningItem);
+        if (this._tlsWarnItem)
+            menu.addMenuItem(this._tlsWarnItem);
         if (this._approveItem)
             menu.addMenuItem(this._approveItem);
 
@@ -275,6 +297,9 @@ class ServerIndicator {
         // default icon so the panel button is never blank before the first
         // poll completes
         this._iconFor('idle');
+        // Sets the status row's gap for the (initially hidden) certificate
+        // warning row, the same job the warning item does at build above.
+        this._syncTlsBadge();
     }
 
     start() {
@@ -390,6 +415,11 @@ class ServerIndicator {
             this._warningItem.destroy();
             this._warningItem = null;
         }
+        if (this._tlsWarnItem) {
+            this._tlsWarnItem.destroy();
+            this._tlsWarnItem = null;
+        }
+        this._tlsWarnLabel = null;
         if (this._statusItem) {
             this._statusItem.destroy();
             this._statusItem = null;
@@ -429,17 +459,22 @@ class ServerIndicator {
 
     // libsoup send_and_read_async: in-process and event-driven. Network
     // errors throw and surface as err; HTTP statuses (401/403 included) come
-    // back via msg.get_status(). key is the API key string, or null.
+    // back via msg.get_status(). key is the API key string, or null. The
+    // callback's fourth argument is the message's certificate state
+    // ({ errors, cert, host }) or null on a route that never handshook,
+    // set on success and on a rejected handshake alike.
     _httpGet(url, key, cb) {
-        const msg = Soup.Message.new('GET', url);
-        if (!msg) {
-            // Unparseable URL: report it through the same error path as a
-            // network failure instead of dereferencing null below.
-            cb(new Error('invalid URL: ' + url), null, 0);
+        const req = openRequest('GET', url, key, this._mgr.trustedHosts);
+        if (req.blocked) {
+            // The gate, not a dead server.
+            this._enterBlocked();
             return;
         }
-        if (key)
-            msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+        if (!req.message) {
+            cb(new Error('invalid URL: ' + url), null, 0, null);
+            return;
+        }
+        const msg = req.message;
         this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
             (src, result) => {
                 let err = null;
@@ -451,7 +486,7 @@ class ServerIndicator {
                 } catch (e) {
                     err = e;
                 }
-                cb(err, body, msg.get_status());
+                cb(err, body, msg.get_status(), tlsPeerState(msg));
             });
     }
 
@@ -463,13 +498,8 @@ class ServerIndicator {
         if (!status || status.kind !== 'ready' || !status.model ||
                 this._unloadPending)
             return;
-        const msg = Soup.Message.new('POST',
-            `${this._serverUrl}/api/models/unload/` +
-            encodeURIComponent(status.model));
-        if (!msg) {
-            // unparseable server url; nothing sane to send
-            return;
-        }
+        const url = `${this._serverUrl}/api/models/unload/` +
+            encodeURIComponent(status.model);
         this._unloadPending = true;
         // Give the async keyring read a longer window (5 s) than the 2 s
         // poll timeout; the re-entry guard above blocks a racing second click.
@@ -480,15 +510,18 @@ class ServerIndicator {
             }
             // The gate applies to the unload POST like every other send: a
             // blocked entry gets no traffic and keeps the blocked state.
-            if (blockDecision(this._serverUrl, Boolean(key),
-                    this._mgr.trustedHosts).blocked) {
+            const req = openRequest('POST', url, key, this._mgr.trustedHosts);
+            if (req.blocked) {
                 this._unloadPending = false;
                 this._enterBlocked();
                 return;
             }
-            if (key)
-                msg.get_request_headers()
-                    .append('Authorization', 'Bearer ' + key);
+            if (!req.message) {
+                // unparseable server url; nothing sane to send
+                this._unloadPending = false;
+                return;
+            }
+            const msg = req.message;
             const prev = this._session.timeout;
             this._session.timeout = 5;
             this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
@@ -642,13 +675,35 @@ class ServerIndicator {
                 this._enterBlocked();
                 return;
             }
-            if (this._blocked)
+            if (this._blocked) {
+                // The plaintext block lifts in place (the key was removed);
+                // the certificate block lifts only on a rebuild, because
+                // re-evaluating it needs the fresh handshake this attempt
+                // would otherwise skip.
+                if (this._blockedKind !== 'plain')
+                    return;
                 this._exitBlocked();
-            this._httpGet(url + '/running', key, (err, body, status) => {
+            }
+            this._httpGet(url + '/running', key, (err, body, status, tls) => {
                 if (this._stopped || !this._pollGate.current(gen))
                     return;
                 this._failStreak = err ? this._failStreak + 1 : 0;
+                // The server route's certificate state, accepted or not:
+                // drives the menu warning badge, and the observation cache
+                // the settings row badge and approval dialog read.
+                if (tls) {
+                    this._tlsLastErrors = tls.errors;
+                    this._syncTlsRecord(tls.errors, tls.cert, tls.host);
+                }
                 if (err) {
+                    const verdict = classifyTlsFailure(tls, url,
+                        this._mgr.trustedHosts);
+                    if (verdict.kind === 'block') {
+                        this._enterTlsBlocked(tls);
+                        return;
+                    }
+                    if (verdict.kind === 'redirect-reject')
+                        this._logRedirectReject(verdict.host);
                     this._apply({ kind: 'down', url });
                     return;
                 }
@@ -788,13 +843,51 @@ class ServerIndicator {
         writeReportedProxyHosts(this._mgr.path, map);
     }
 
+    // The TLS observation cache: record this entry's last observed
+    // certificate state so the settings row can show the same warning and
+    // approval dialog the menu shows. Best-effort like the proxy record:
+    // write only when the record changes (flags, presenting host, or the
+    // certificate details), which also rewrites a record left in an
+    // older shape; a record for a removed entry is invisible because
+    // prefs builds rows from the server list.
+    _syncTlsRecord(flags, cert, host) {
+        if (this._tlsRecorded === undefined) {
+            const map = readTlsObservations(this._mgr.path);
+            const rec = map[this._entry.id];
+            this._tlsRecorded = rec ? JSON.stringify(rec) : null;
+        }
+        const record = tlsObservation(flags, cert, host);
+        const json = JSON.stringify(record);
+        if (json === this._tlsRecorded)
+            return;
+        this._tlsRecorded = json;
+        const map = readTlsObservations(this._mgr.path);
+        map[this._entry.id] = record;
+        writeTlsObservations(this._mgr.path, map);
+    }
+
+    // One journal line per host per indicator: a route that redirects
+    // somewhere the certificate gate did not accept is actionable (the
+    // destination is wrong or unapproved), not a per-poll diagnostic.
+    _logRedirectReject(host) {
+        if (!host || this._loggedRedirectHosts.has(host))
+            return;
+        this._loggedRedirectHosts.add(host);
+        log(`llama-swap-indicator: ${displayName(this._entry)}: `
+            + `route redirected to ${host}, whose certificate is not `
+            + 'trusted and was not accepted');
+    }
+
     // The gate blocks this entry: stop every outbound path and render the
     // blocked state. Nothing is scheduled here; see the gate comment in
-    // _pollOnce for how the block lifts.
-    _enterBlocked() {
+    // _pollOnce for how the block lifts. notice names what tripped the
+    // gate (the plaintext default or the certificate reason), and kind
+    // records which gate it was for the lift rules.
+    _enterBlocked(notice, kind) {
         if (this._blocked)
             return;
         this._blocked = true;
+        this._blockedKind = kind || 'plain';
         if (this._heartbeatId) {
             GLib.source_remove(this._heartbeatId);
             this._heartbeatId = null;
@@ -819,10 +912,13 @@ class ServerIndicator {
         // entry is set aside until approved.
         this._syncSessionRows([]);
         this._nameItem.label.style = NAME_STYLE_BLOCKED;
-        this._statusItem.label.set_text(
-            'This unencrypted network route needs your approval.');
+        this._statusItem.label.set_text(notice
+            || 'This unencrypted network route needs your approval.');
         if (this._warningItem)
             this._warningItem.actor.visible = false;
+        // The blocked state replaces the rows: the certificate warning
+        // hides and the status row hands its gap to the approve row.
+        this._syncTlsBadge();
         if (this._approveItem)
             this._approveItem.actor.visible = true;
         // The status row no longer carries its rendered status, so the next
@@ -854,16 +950,10 @@ class ServerIndicator {
             this._startStream();
     }
 
-    // The approval dialog for this entry's host, from the blocked menu: the
-    // Shell's ModalDialog, the same pattern the access dialog uses.
-    // Confirming writes trusted-hosts, which is a structural change: the
-    // manager's onChange rebuilds the panel and the entry comes back
-    // unblocked.
-    _openTrustDialog() {
-        const host = hostFromUrl(this._serverUrl);
-        if (!host)
-            return;
-        const copy = trustDialogCopy(host, `Server URL: ${this._serverUrl}`);
+    // The approval dialog's Shell shape, shared by both gates: the copy
+    // and the confirm action differ, the dialog does not. The Shell's
+    // ModalDialog, the same pattern the access dialog uses.
+    _showTrustDialog(copy, onConfirm) {
         const dialog = new ModalDialog.ModalDialog();
         const content = new Dialog.MessageDialogContent({
             title: copy.heading,
@@ -878,7 +968,7 @@ class ServerIndicator {
         dialog.addButton({
             label: copy.confirm,
             action: () => {
-                this._addTrustedHost(host);
+                onConfirm();
                 dialog.close();
             },
         });
@@ -888,6 +978,19 @@ class ServerIndicator {
             dialog.destroy();
     }
 
+    // The approval dialog for this entry's host, from the plaintext
+    // gate's blocked menu. Confirming writes trusted-hosts, which is a
+    // structural change: the manager's onChange rebuilds the panel and
+    // the entry comes back unblocked.
+    _openTrustDialog() {
+        const host = hostFromUrl(this._serverUrl);
+        if (!host)
+            return;
+        this._showTrustDialog(
+            trustDialogCopy(host, `Server URL: ${this._serverUrl}`),
+            () => this._addTrustedHost(host));
+    }
+
     // Add the host to the trusted list, deduplicated case-insensitively.
     _addTrustedHost(host) {
         const list = readConfig(this._mgr.path).trustedHosts || [];
@@ -895,6 +998,86 @@ class ServerIndicator {
         if (!h || isTrusted(h, list))
             return;
         writeConfig(this._mgr.path, { trustedHosts: [...list, h] });
+    }
+
+    // ---- certificate gate -------------------------------------------------
+
+    // The route's certificate failed verification on an unapproved host:
+    // the blocked state the plaintext gate uses, with the certificate
+    // reason, and an approval dialog that names the certificate. The block
+    // lifts only on a rebuild: approving writes trusted-hosts, a
+    // structural change.
+    _enterTlsBlocked(tls) {
+        if (this._blocked)
+            return;
+        const host = hostFromUrl(this._serverUrl);
+        if (!host) {
+            // Nothing to approve: fall back to the plain failure.
+            this._apply({ kind: 'down', url: this._serverUrl });
+            return;
+        }
+        const info = tlsCertReason(tls.errors);
+        const reason = info.reason || 'unknown error';
+        const obs = tlsObservation(tls.errors, tls.cert, tls.host);
+        this._tlsIssue = {
+            reason,
+            subject: obs.subject,
+            issuer: obs.issuer,
+            notAfter: obs.notAfter,
+        };
+        // The notice breaks after the reason: St.Label's internal
+        // ClutterText renders \n as a line break (single-line mode is
+        // off), so the menu row shows the two sentences on two lines.
+        this._enterBlocked(
+            `Certificate not trusted (${reason}).\n`
+            + 'This route needs your approval.',
+            'tls');
+        // One journal line per block, like the skipped-proxy line: a
+        // blocked entry does not re-poll, so this cannot flood.
+        log(`llama-swap-indicator: ${displayName(this._entry)}: `
+            + `blocked: certificate not trusted (${reason}); `
+            + 'approve the route in the server menu');
+    }
+
+    // The warning row for an approved host whose certificate still carries
+    // a problem other than an unknown CA. Driven by the last observed
+    // /running handshake, so a certificate that later becomes valid clears
+    // the row. No row exists on a plain-HTTP entry (the plaintext badge is
+    // a different one) or before the first certificate observation.
+    _syncTlsBadge() {
+        if (!this._tlsWarnItem)
+            return;
+        const info = tlsCertReason(this._tlsLastErrors);
+        const show = !this._blocked && Boolean(info.badge);
+        if (show)
+            this._tlsWarnLabel.set_text(info.badge);
+        this._tlsWarnItem.actor.visible = show;
+        // A visible row below the status carries the gap to whatever
+        // follows; the status row needs its own margin only when nothing
+        // does (the blocked state's approve row counts).
+        this._statusItem.style = this._dataRowStyle
+            + (show || this._blocked ? '' : ' margin-bottom: 6px;');
+    }
+
+    // The certificate approval dialog for this entry's host, from the
+    // certificate gate's blocked menu: it names the certificate the
+    // handshake presented and what approving means. Confirming writes
+    // trusted-hosts, the shared list, a structural change: the manager's
+    // onChange rebuilds the panel and the entry comes back.
+    _openTlsTrustDialog() {
+        const host = hostFromUrl(this._serverUrl);
+        if (!host)
+            return;
+        const issue = this._tlsIssue || {};
+        // The shared trusted list: the certificate endorsement and the
+        // plaintext approval are one host-level vouch.
+        this._showTrustDialog(
+            tlsTrustDialogCopy(host, `Server URL: ${this._serverUrl}`,
+                { subject: issue.subject || null,
+                  issuer: issue.issuer || null,
+                  notAfter: issue.notAfter || null },
+                issue.reason),
+            () => this._addTrustedHost(host));
     }
 
     // Derive the new status from a poll result and render it. The status
@@ -933,6 +1116,7 @@ class ServerIndicator {
     _render() {
         if (this._stopped || this._blocked || !this._status)
             return;
+        this._syncTlsBadge();
         const rows = statusRows(this._status, displayName(this._entry),
             [...this._liveSlots.values()]);
         this._rows(rows);
@@ -948,19 +1132,12 @@ class ServerIndicator {
         if (this._blocked)
             return;
         this._stream = new EventStream(this._serverUrl, {
-            // The stream carries the key like every other route, so the
-            // gate applies here too: a blocked entry gets no connection,
-            // and the blocked state takes over.
-            getKey: cb => getKey(this._entry.keySlot, key => {
-                if (this._stopped)
-                    return;
-                if (blockDecision(this._serverUrl, Boolean(key),
-                        this._mgr.trustedHosts).blocked) {
+            getKey: cb => getKey(this._entry.keySlot, cb),
+            trustedHosts: this._mgr.trustedHosts,
+            onBlocked: () => {
+                if (!this._stopped)
                     this._enterBlocked();
-                    return;
-                }
-                cb(key);
-            }),
+            },
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onEvent: (type, data) => this._onStreamEvent(type, data),
             // The stream state sets the heartbeat interval on every change.
@@ -1051,10 +1228,16 @@ class ServerIndicator {
         // ignore window lost real prefill updates near connection startup.
         const url = `${this._serverUrl}/logs/stream/` +
             model.split('/').map(encodeURIComponent).join('/') + '?no-history';
-        this._logStream = new LogStream(url,
-            cb => getKey(this._entry.keySlot, cb),
-            (sec, cb) => this._mgr.addTimeout(sec, cb),
-            line => this._onLogLine(line));
+        this._logStream = new LogStream(url, {
+            getKey: cb => getKey(this._entry.keySlot, cb),
+            addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
+            onLine: line => this._onLogLine(line),
+            trustedHosts: this._mgr.trustedHosts,
+            onBlocked: () => {
+                if (!this._stopped)
+                    this._enterBlocked();
+            },
+        });
         this._logStream.start();
     }
 
@@ -1145,6 +1328,34 @@ class ServerIndicator {
         item.label.clutter_text.x_expand = true;
         item.label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
         return item;
+    }
+
+    // A read-only, centered warning row (icon + label) for the route
+    // badges: the plaintext badge is static, the certificate badge's label
+    // is set per observation. Both gates share the look so the two rows
+    // cannot drift.
+    _makeWarningRow(text) {
+        const item = new PopupMenu.PopupBaseMenuItem(this._readOnly);
+        item.track_hover = false;
+        item.style = this._dataRowStyle
+            + ' margin-bottom: 6px; color: #cd9309;';
+        const badge = new St.BoxLayout({
+            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 4px;',
+        });
+        badge.add_child(new St.Icon({
+            icon_name: 'dialog-warning-symbolic',
+            icon_size: 14,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const label = new St.Label({
+            text: text || '',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        badge.add_child(label);
+        item.add_child(badge);
+        return { item, label };
     }
 
     // One row per parallel session below the status row, ahead of the
@@ -1278,7 +1489,7 @@ export default class LlamaSwapIndicator extends Extension {
         this.pollSeconds = cfg.pollSeconds || 5;
         // The trusted-host list is read fresh per rebuild; a trusted-hosts
         // change is structural and triggers one, so no gate decision
-        // survives a config change.
+        // survives a config change. Both gates read this one list.
         this.trustedHosts = cfg.trustedHosts || [];
 
         for (const ind of this._indicators)

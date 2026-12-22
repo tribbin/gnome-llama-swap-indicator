@@ -130,9 +130,12 @@ async function main() {
         snapshot.servers.map(s => `${s.url} enabled=${s.enabled}`).join(', '));
     check('fresh install has empty trust state',
         Array.isArray(snapshot.trustedHosts) && snapshot.trustedHosts.length === 0
+        && typeof snapshot.tlsObservations === 'object'
+        && Object.keys(snapshot.tlsObservations).length === 0
         && typeof snapshot.reportedProxyHosts === 'object'
         && Object.keys(snapshot.reportedProxyHosts).length === 0,
         `trustedHosts=${JSON.stringify(snapshot.trustedHosts)} ` +
+        `tlsObservations=${JSON.stringify(snapshot.tlsObservations)} ` +
         `reportedProxyHosts=${JSON.stringify(snapshot.reportedProxyHosts)}`);
     try {
         const testServers = [
@@ -183,8 +186,8 @@ async function main() {
                 });
             });
 
-        // The trusted-route gate's two dconf keys: the user-approved host
-        // list and the shell's reported-proxy observation cache.
+        // The route gates' dconf keys: the user-approved host list both
+        // gates read, and the shell's reported-proxy observation cache.
         writeConfig(EXT_PATH, {
             trustedHosts: ['trusted.example', 'Mixed.Case.Example'],
             reportedProxyHosts: {
@@ -197,6 +200,24 @@ async function main() {
             JSON.stringify(trustCfg.trustedHosts) ===
                 JSON.stringify(['trusted.example', 'Mixed.Case.Example']),
             JSON.stringify(trustCfg.trustedHosts));
+        writeConfig(EXT_PATH, {
+            tlsObservations: {
+                'entry-a': { flags: 3, host: 'tls.example',
+                             subject: 'CN=test', notAfter: '2027-01-01' },
+                'entry-b': 9,
+            },
+        });
+        const tlsCfg = readConfig(EXT_PATH);
+        check('tlsObservations round-trips the record shape',
+            tlsCfg.tlsObservations['entry-a'].flags === 3
+            && tlsCfg.tlsObservations['entry-a'].host === 'tls.example'
+            && tlsCfg.tlsObservations['entry-a'].subject === 'CN=test'
+            && tlsCfg.tlsObservations['entry-a'].notAfter === '2027-01-01',
+            JSON.stringify(tlsCfg.tlsObservations));
+        check('a legacy flags-only record normalises',
+            tlsCfg.tlsObservations['entry-b'].flags === 9
+            && tlsCfg.tlsObservations['entry-b'].subject === undefined,
+            JSON.stringify(tlsCfg.tlsObservations['entry-b']));
         check('reportedProxyHosts round-trips',
             trustCfg.reportedProxyHosts['entry-a'] === 'proxy.example'
             && trustCfg.reportedProxyHosts['entry-b'] === 'other.example',
@@ -232,6 +253,7 @@ async function main() {
             pollSeconds: snapshot.pollSeconds,
             keyGeneration: snapshot.keyGeneration,
             trustedHosts: snapshot.trustedHosts,
+            tlsObservations: snapshot.tlsObservations,
             reportedProxyHosts: snapshot.reportedProxyHosts,
         });
     }
