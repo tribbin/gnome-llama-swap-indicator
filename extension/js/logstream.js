@@ -11,8 +11,8 @@ import { openRequest } from './route.js';
 
 export class LogStream {
     // opts matches EventStream: getKey, addTimeout, onLine, sessionTimeoutS,
-    // trustedHosts, onBlocked. onBlocked runs when the plaintext gate
-    // refuses the route. Tests omit trustedHosts; loopback keyless is
+    // trustedHosts, onBlocked. onBlocked(why) runs when the gate refuses
+    // the route. Tests omit trustedHosts; loopback keyless is
     // not blocked.
     constructor(url, opts) {
         const o = opts || {};
@@ -59,7 +59,7 @@ export class LogStream {
             const req = openRequest('GET', this._url, key, this._trustedHosts);
             if (req.blocked) {
                 if (this._onBlocked)
-                    this._onBlocked();
+                    this._onBlocked(req.blocked);
                 return;
             }
             if (!req.message) {

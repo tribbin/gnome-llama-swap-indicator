@@ -101,6 +101,26 @@ const bad = openRequest('GET', 'not a url', null, []);
 check('an unparseable URL is not a block and not a message',
     bad.blocked === false && bad.message === null);
 
+const ticketed = openRequest('GET', 'https://ticket.example/running', null,
+    ['ticket.example']);
+check('accepting an unverified certificate records the host',
+    accepts(ticketed.message) === true);
+const resumed = openRequest('GET', 'https://ticket.example/x', 'secret', []);
+check('a recorded host is refused once it is no longer trusted',
+    resumed.blocked === 'resume' && resumed.message === null);
+const otherPort = openRequest('GET', 'https://ticket.example:9443/x', 'secret',
+    []);
+check('refusal is per host, so another port of the same host is refused too',
+    otherPort.blocked === 'resume' && otherPort.message === null);
+const clean = openRequest('GET', 'https://clean.example/running', null,
+    ['clean.example']);
+check('a zero error flag does not record the host',
+    clean.message.emit('accept-certificate', null, 0) === true);
+const cleanAgain = openRequest('GET', 'https://clean.example/running', null,
+    []);
+check('an unrecorded host still builds a message',
+    cleanAgain.blocked === false && cleanAgain.message !== null);
+
 section('tlsObservation');
 const rec = tlsObservation(1, {
     subject_name: 'CN=a',

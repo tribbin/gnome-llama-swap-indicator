@@ -465,11 +465,8 @@ class ServerIndicator {
     // set on success and on a rejected handshake alike.
     _httpGet(url, key, cb) {
         const req = openRequest('GET', url, key, this._mgr.trustedHosts);
-        if (req.blocked) {
-            // The gate, not a dead server.
-            this._enterBlocked();
+        if (this._refuseRoute(req.blocked))
             return;
-        }
         if (!req.message) {
             cb(new Error('invalid URL: ' + url), null, 0, null);
             return;
@@ -511,9 +508,8 @@ class ServerIndicator {
             // The gate applies to the unload POST like every other send: a
             // blocked entry gets no traffic and keeps the blocked state.
             const req = openRequest('POST', url, key, this._mgr.trustedHosts);
-            if (req.blocked) {
+            if (this._refuseRoute(req.blocked)) {
                 this._unloadPending = false;
-                this._enterBlocked();
                 return;
             }
             if (!req.message) {
@@ -878,6 +874,19 @@ class ServerIndicator {
             + 'trusted and was not accepted');
     }
 
+    // Plaintext refusal is `true`. `resume` is an HTTPS host whose
+    // unverified certificate this process already accepted: do not send,
+    // or glib-networking will resume and skip the certificate handler.
+    _refuseRoute(why) {
+        if (!why || this._stopped)
+            return false;
+        if (why === 'resume')
+            this._enterResumeBlocked();
+        else
+            this._enterBlocked();
+        return true;
+    }
+
     // The gate blocks this entry: stop every outbound path and render the
     // blocked state. Nothing is scheduled here; see the gate comment in
     // _pollOnce for how the block lifts. notice names what tripped the
@@ -1002,6 +1011,23 @@ class ServerIndicator {
 
     // ---- certificate gate -------------------------------------------------
 
+    // Forget after this process accepted the certificate. The live
+    // handshake will not run again; the stored observation still has the
+    // reason and the certificate fields.
+    _enterResumeBlocked() {
+        const host = hostFromUrl(this._serverUrl);
+        const rec = readTlsObservations(this._mgr.path)[this._entry.id];
+        const same = rec && rec.host === host ? rec : null;
+        this._enterTlsBlocked({
+            errors: same && same.flags ? same.flags : 1,
+            cert: null,
+            host,
+            subject: same ? same.subject : null,
+            issuer: same ? same.issuer : null,
+            notAfter: same ? same.notAfter : null,
+        });
+    }
+
     // The route's certificate failed verification on an unapproved host:
     // the blocked state the plaintext gate uses, with the certificate
     // reason, and an approval dialog that names the certificate. The block
@@ -1021,9 +1047,9 @@ class ServerIndicator {
         const obs = tlsObservation(tls.errors, tls.cert, tls.host);
         this._tlsIssue = {
             reason,
-            subject: obs.subject,
-            issuer: obs.issuer,
-            notAfter: obs.notAfter,
+            subject: obs.subject || tls.subject || null,
+            issuer: obs.issuer || tls.issuer || null,
+            notAfter: obs.notAfter || tls.notAfter || null,
         };
         // The notice breaks after the reason: St.Label's internal
         // ClutterText renders \n as a line break (single-line mode is
@@ -1134,10 +1160,7 @@ class ServerIndicator {
         this._stream = new EventStream(this._serverUrl, {
             getKey: cb => getKey(this._entry.keySlot, cb),
             trustedHosts: this._mgr.trustedHosts,
-            onBlocked: () => {
-                if (!this._stopped)
-                    this._enterBlocked();
-            },
+            onBlocked: why => this._refuseRoute(why),
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onEvent: (type, data) => this._onStreamEvent(type, data),
             // The stream state sets the heartbeat interval on every change.
@@ -1233,10 +1256,7 @@ class ServerIndicator {
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onLine: line => this._onLogLine(line),
             trustedHosts: this._mgr.trustedHosts,
-            onBlocked: () => {
-                if (!this._stopped)
-                    this._enterBlocked();
-            },
+            onBlocked: why => this._refuseRoute(why),
         });
         this._logStream.start();
     }

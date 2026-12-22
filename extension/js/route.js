@@ -3,7 +3,13 @@
 // and forget the certificate gate. The decisions stay in trust.js.
 
 import Soup from 'gi://Soup';
-import { blockDecision, hostFromUrl, isTrusted } from './trust.js';
+import { blockDecision, hostFromUrl, isHttpsUrl, isTrusted } from './trust.js';
+
+// Hosts whose unverified certificate this process accepted. glib-networking
+// keeps the session ticket after the Soup session is gone, so a later
+// Forget resumes and never asks accept-certificate. The set lives here
+// because it has to outlive a panel rebuild and a disable/enable.
+const acceptedUnverified = new Set();
 
 // This GJS build exposes no SoupURI.host. A redirected message reports the
 // target here, which is the host libsoup is handshaking with. A host we
@@ -45,6 +51,10 @@ function certExpiry(cert) {
 // the message's current URI, so a redirect does not inherit the host the
 // caller addressed.
 export function openRequest(method, url, key, trustedHosts) {
+    const host = hostFromUrl(url);
+    if (host && isHttpsUrl(url) && !isTrusted(host, trustedHosts)
+            && acceptedUnverified.has(host))
+        return { blocked: 'resume', message: null };
     if (blockDecision(url, Boolean(key), trustedHosts).blocked)
         return { blocked: true, message: null };
     const msg = Soup.Message.new(method, url);
@@ -52,9 +62,14 @@ export function openRequest(method, url, key, trustedHosts) {
         return { blocked: false, message: null };
     if (key)
         msg.get_request_headers().append('Authorization', 'Bearer ' + key);
-    msg.connect('accept-certificate', (m) => {
-        const host = messageHost(m);
-        return host !== null && isTrusted(host, trustedHosts);
+    msg.connect('accept-certificate', (m, cert, errors) => {
+        const presented = messageHost(m);
+        const ok = presented !== null && isTrusted(presented, trustedHosts);
+        // The signal only fires for an unverified chain. Accepting it is
+        // what lets glib-networking store the ticket.
+        if (ok && errors)
+            acceptedUnverified.add(presented);
+        return ok;
     });
     return { blocked: false, message: msg };
 }
