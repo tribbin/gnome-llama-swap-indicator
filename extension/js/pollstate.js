@@ -1,28 +1,5 @@
-// Pure poll-state derivation for the llama-swap indicator: plain data in,
-// plain data out, no shell imports, so the gjs harness exercises it directly.
-// extension.js keeps the IO, timers, widgets, and keyring, and delegates all
-// derivation and text to this module.
-//
-// API:
-//   runningInfo(body)   /running JSON to { kind, model, proxy }; null when
-//                       unparseable (the caller maps that to idle)
-//   httpStatusInfo(status)   an HTTP status to { kind: 'auth' } for
-//                       401/403, null for 2xx (the body decides), else
-//                       { kind: 'error', status }
-//   metricsInfo(text)   metrics text to the counter numbers; null when
-//                       unreachable
-//   nextStatus(prev, info, nowSec)   the status object, carrying the
-//                       activity tracker
-//   nextStreamStatus(prev, info, nowSec)   the status for one applied
-//                       stream snapshot
-//   statusRows(status, name, live)   the render: name row, status row, icon,
-//                       unloadable, session rows
-//   idleText(lastActive, nowSec)     the "idle (5m)" phrasing
-//   touch(status, nowSec)            a copy with a fresh "now", for the
-//                       no-network repaint
-//   pollIntervalSec(...)             the poll interval decision, as data
-//   PollGate              generation tags arbitrating stream and poll writes
-//
+// Poll-state derivation: plain data in, plain data out, no shell imports,
+// so the gjs harness can load this module. extension.js keeps the IO.
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
 // { kind: 'error', status }, { kind: 'idle' }, { kind: 'loading', model },

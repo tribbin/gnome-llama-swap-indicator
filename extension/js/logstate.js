@@ -1,13 +1,5 @@
-// Extract live per-slot signals from llama.cpp log lines. Slot lines carry
-// the slot id ("id  0 | task 2759"); parallel sessions are parallel slots,
-// so the caller keys live state by it (id null on older log formats, which
-// then behave like a single anonymous bucket). Returns one of:
-//   { id, start: true }                launch_slot_: progress starts from zero
-//   { id, end: true }                  release: the slot finished its task
-//   { id, phase: 'prefill', progress } prompt processing line, progress 0..1
-//   { id, phase: 'generating', rate }  tg_3s line; rate null until the first
-//                                      timed sample
-//   null                               unrelated or unparseable line
+// Per-slot signals from llama.cpp log lines. Parallel sessions are parallel
+// slots. A line with no slot id is one anonymous bucket.
 export function logState(line) {
     const idMatch = /\bid\s+(\d+)/.exec(line);
     const id = idMatch ? Number(idMatch[1]) : null;

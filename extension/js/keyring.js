@@ -1,27 +1,7 @@
-// API key store for the llama-swap indicator: the Secret Service (gnome-keyring),
-// wrapped in a small async API with an in-memory cache, so the poll loop does
-// not hit D-Bus on every fetch.
-//
-// Single-item design: all servers' keys live in ONE Secret Service item whose
-// password is a JSON map { keySlot: key }. Trap: an earlier one-item-per-server
-// design with a `slot` attribute collapsed into a single item on GNOME 48 /
-// gnome-keyring (attribute matching does not isolate items there), and
-// clearing either slot deleted that one item. The single item sidesteps
-// attribute matching entirely.
-//
-// Writes are serialised read-modify-write of the whole map, from the prefs
-// process only; the shell only reads. The shell's cache expires after
-// CACHE_TTL_MS because prefs writes are invisible to it (a key removed in
-// prefs would otherwise keep being used; a 401 or re-enable drops the cache
-// immediately). If the Secret Service is unavailable, every operation
-// degrades to "no key" rather than throwing, so the indicator keeps working
-// unauthenticated.
-//
-// libsecret async signatures (verified against GLib 2.84 / libsecret):
-//   password_store(schema, attributes, collection, label, password,
-//                  cancellable, callback)
-//   password_lookup(schema, attributes, cancellable, callback)
-//   password_clear(schema, attributes, cancellable, callback)
+// API keys in one Secret Service item, a JSON map of slot to key. An earlier
+// one-item-per-server design collapsed on GNOME 48 gnome-keyring, because
+// attribute matching does not isolate items there. The shell caches reads;
+// prefs writes are invisible to that cache, so entries expire.
 import GLib from 'gi://GLib';
 import Secret from 'gi://Secret';
 

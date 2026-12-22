@@ -1,10 +1,5 @@
-// Per-server sharing control: each server entry may carry three optional
-// command strings (shareStatus, shareStop, shareStart). Commands are full
-// command lines parsed with GLib.shell_parse_argv, so no shell is involved.
-//
-// Status convention: the status command's output is searched, as whole words
-// (case-insensitive), for off/blocked first, then on/allowed. Empty output
-// falls back to the exit code, 0 meaning on. Anything else reads as unknown.
+// Optional per-server sharing commands. GLib.shell_parse_argv parses them,
+// so no shell is involved. Status output is matched as whole words.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 

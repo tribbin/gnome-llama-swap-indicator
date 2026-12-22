@@ -1,27 +1,6 @@
-// Pure trusted-route decisions for the llama-swap indicator: plain data in,
-// plain data out, no shell imports, so the gjs harness exercises it directly
-// (the pollstate.js / streamstate.js pattern). extension.js and prefs.js keep
-// a single import source for the host parse and the approval copy via this
-// module.
-//
-// API:
-//   hostFromUrl(url)            the normalised host of an http(s) URL, or
-//                               null when the URL does not parse as one
-//   isLoopbackHost(host)        localhost, *.localhost, 127.0.0.0/8, ::1
-//   isTrusted(host, list)       case-insensitive membership in the trusted
-//                               host list
-//   blockDecision(url, hasKey, trustedList)
-//                               { blocked, warning } for one route; see the
-//                               function for the rule
-//   trustDialogCopy(host, routeLine)
-//                               the approval dialog's heading, body and
-//                               confirm label, shared by the Shell menu
-//                               dialog and the prefs dialogs
-//   isHttpsUrl(url)             whether the URL's scheme is https
-//   tlsCertReason(errors)       GTlsCertificateFlags to the certificate
-//                               problem's reason and badge text
-//   tlsTrustDialogCopy(host, routeLine, cert, reason)
-//                               the certificate approval dialog's copy
+// Trusted-route decisions: plain data in, plain data out, no shell imports,
+// so the gjs harness can load this module. extension.js and prefs.js share
+// the host parse and the approval copy from here.
 
 // The scheme and authority of an http(s) URL, or null. Hand-parsed: this GJS
 // build exposes no URL class and no Soup.URI. Case-insensitive scheme.

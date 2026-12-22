@@ -1,8 +1,5 @@
-// One plain-text log connection for the model currently running on a server.
-// Only complete UTF-8 lines are decoded; an old server without this endpoint,
-// or one that rejects the key (401/403, which retrying cannot fix), simply
-// leaves the normal metrics polling in charge of the status row. A key change
-// or a model change rebuilds the stream with the current key.
+// One log connection for the running model. A missing endpoint or a rejected
+// key leaves metrics in charge of the status row.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
