@@ -1240,9 +1240,6 @@ class ServerIndicator {
         this._statusItem.label.set_text(rows.statusLine);
         this._syncSessionRows(rows.sessionRows);
         this._unload.sensitive = rows.unloadable;
-        // Tooltip so same-shaped icons stay identifiable.
-        this._button.set_tooltip_text(
-            `${rows.nameLine} (${rows.statusLine})`);
     }
 
     // A read-only, full-contrast, centered data row (name, status, and the
