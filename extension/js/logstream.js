@@ -7,14 +7,22 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 import { backoffMs, STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
+import { openRequest } from './route.js';
 
 export class LogStream {
-    constructor(url, getKey, addTimeout, onLine, sessionTimeoutS) {
+    // opts matches EventStream: getKey, addTimeout, onLine, sessionTimeoutS,
+    // trustedHosts, onBlocked. onBlocked runs when the plaintext gate
+    // refuses the route. Tests omit trustedHosts; loopback keyless is
+    // not blocked.
+    constructor(url, opts) {
+        const o = opts || {};
         this._url = url;
-        this._getKey = getKey;
-        this._addTimeout = addTimeout;
-        this._onLine = onLine;
-        this._sessionTimeoutS = sessionTimeoutS || STREAM_SESSION_TIMEOUT_S;
+        this._getKey = o.getKey;
+        this._addTimeout = o.addTimeout;
+        this._onLine = o.onLine;
+        this._trustedHosts = o.trustedHosts;
+        this._onBlocked = o.onBlocked || null;
+        this._sessionTimeoutS = o.sessionTimeoutS || STREAM_SESSION_TIMEOUT_S;
         this._stopped = false;
         this._unsupported = false;
         this._retries = 0;
@@ -48,13 +56,17 @@ export class LogStream {
         this._getKey(key => {
             if (this._stopped)
                 return;
-            const msg = Soup.Message.new('GET', this._url);
-            if (!msg) {
+            const req = openRequest('GET', this._url, key, this._trustedHosts);
+            if (req.blocked) {
+                if (this._onBlocked)
+                    this._onBlocked();
+                return;
+            }
+            if (!req.message) {
                 this._unsupported = true;
                 return;
             }
-            if (key)
-                msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+            const msg = req.message;
             const session = this._session = new Soup.Session();
             session.timeout = this._sessionTimeoutS;
             const cancellable = this._cancellable = new Gio.Cancellable();

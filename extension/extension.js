@@ -14,13 +14,13 @@
 // key), falling back to the direct backend port. HTTP is libsoup:
 // in-process and event-driven; only the sharing commands are subprocesses.
 //
-// The trusted-route gate (js/trust.js): an entry with an API key whose route
-// is plain HTTP to a non-loopback host that is not on the trusted list gets
-// zero traffic and a blocked panel state until the user approves the host,
-// from the menu or the prefs. The gate resolves inside every key read, so no
-// outbound path can bypass it, and the server-controlled proxy fallback is
-// gated on the proxy host, so a malicious server cannot point the keyed
-// metrics fetch at its own host.
+// The trusted-route gate (js/trust.js, applied by js/route.js): an entry
+// with an API key whose route is plain HTTP to a non-loopback host that is
+// not on the trusted list gets zero traffic and a blocked panel state until
+// the user approves the host, from the menu or the prefs. Every Soup message
+// is built in route.js, so no outbound path can attach the key and skip the
+// gate. The server-controlled proxy fallback is gated on the proxy host, so
+// a malicious server cannot point the keyed metrics fetch at its own host.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -39,6 +39,7 @@ import { readConfig, writeConfig, onChange, displayName, urlParses,
 import { getKey, invalidate } from './js/keyring.js';
 import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy }
     from './js/trust.js';
+import { openRequest } from './js/route.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from './js/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
@@ -431,15 +432,17 @@ class ServerIndicator {
     // errors throw and surface as err; HTTP statuses (401/403 included) come
     // back via msg.get_status(). key is the API key string, or null.
     _httpGet(url, key, cb) {
-        const msg = Soup.Message.new('GET', url);
-        if (!msg) {
-            // Unparseable URL: report it through the same error path as a
-            // network failure instead of dereferencing null below.
+        const req = openRequest('GET', url, key, this._mgr.trustedHosts);
+        if (req.blocked) {
+            // The gate, not a dead server.
+            this._enterBlocked();
+            return;
+        }
+        if (!req.message) {
             cb(new Error('invalid URL: ' + url), null, 0);
             return;
         }
-        if (key)
-            msg.get_request_headers().append('Authorization', 'Bearer ' + key);
+        const msg = req.message;
         this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
             (src, result) => {
                 let err = null;
@@ -463,13 +466,8 @@ class ServerIndicator {
         if (!status || status.kind !== 'ready' || !status.model ||
                 this._unloadPending)
             return;
-        const msg = Soup.Message.new('POST',
-            `${this._serverUrl}/api/models/unload/` +
-            encodeURIComponent(status.model));
-        if (!msg) {
-            // unparseable server url; nothing sane to send
-            return;
-        }
+        const url = `${this._serverUrl}/api/models/unload/` +
+            encodeURIComponent(status.model);
         this._unloadPending = true;
         // Give the async keyring read a longer window (5 s) than the 2 s
         // poll timeout; the re-entry guard above blocks a racing second click.
@@ -480,15 +478,17 @@ class ServerIndicator {
             }
             // The gate applies to the unload POST like every other send: a
             // blocked entry gets no traffic and keeps the blocked state.
-            if (blockDecision(this._serverUrl, Boolean(key),
-                    this._mgr.trustedHosts).blocked) {
+            const req = openRequest('POST', url, key, this._mgr.trustedHosts);
+            if (req.blocked) {
                 this._unloadPending = false;
                 this._enterBlocked();
                 return;
             }
-            if (key)
-                msg.get_request_headers()
-                    .append('Authorization', 'Bearer ' + key);
+            if (!req.message) {
+                this._unloadPending = false;
+                return;
+            }
+            const msg = req.message;
             const prev = this._session.timeout;
             this._session.timeout = 5;
             this._session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, null,
@@ -948,19 +948,12 @@ class ServerIndicator {
         if (this._blocked)
             return;
         this._stream = new EventStream(this._serverUrl, {
-            // The stream carries the key like every other route, so the
-            // gate applies here too: a blocked entry gets no connection,
-            // and the blocked state takes over.
-            getKey: cb => getKey(this._entry.keySlot, key => {
-                if (this._stopped)
-                    return;
-                if (blockDecision(this._serverUrl, Boolean(key),
-                        this._mgr.trustedHosts).blocked) {
+            getKey: cb => getKey(this._entry.keySlot, cb),
+            trustedHosts: this._mgr.trustedHosts,
+            onBlocked: () => {
+                if (!this._stopped)
                     this._enterBlocked();
-                    return;
-                }
-                cb(key);
-            }),
+            },
             addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
             onEvent: (type, data) => this._onStreamEvent(type, data),
             // The stream state sets the heartbeat interval on every change.
@@ -1051,10 +1044,16 @@ class ServerIndicator {
         // ignore window lost real prefill updates near connection startup.
         const url = `${this._serverUrl}/logs/stream/` +
             model.split('/').map(encodeURIComponent).join('/') + '?no-history';
-        this._logStream = new LogStream(url,
-            cb => getKey(this._entry.keySlot, cb),
-            (sec, cb) => this._mgr.addTimeout(sec, cb),
-            line => this._onLogLine(line));
+        this._logStream = new LogStream(url, {
+            getKey: cb => getKey(this._entry.keySlot, cb),
+            addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
+            onLine: line => this._onLogLine(line),
+            trustedHosts: this._mgr.trustedHosts,
+            onBlocked: () => {
+                if (!this._stopped)
+                    this._enterBlocked();
+            },
+        });
         this._logStream.start();
     }
 
