@@ -734,7 +734,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     // pendingFlushes is the window-level list the close flush drains, so a
     // key typed within the debounce window of closing the dialog still lands.
     _makeKeyRow(entry, extPath, pendingFlushes, onWritten) {
-        const row = this._makePasswordRow('API key');
+        const row = new Adw.PasswordEntryRow({ title: 'API key' });
         let populating = false;
         // Set once the user edits the field, so a slow keyring read landing
         // afterwards does not overwrite what they typed.
@@ -783,21 +783,6 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             if (dirty)
                 writeNow();
         });
-        return row;
-    }
-
-    // Adw.PasswordEntryRow exists from libadwaita 1.1 (GNOME 43). On older
-    // shells fall back to a plain EntryRow with password input purpose.
-    _makePasswordRow(title) {
-        if (typeof Adw.PasswordEntryRow === 'function')
-            return new Adw.PasswordEntryRow({ title });
-        const row = new Adw.EntryRow({ title });
-        try {
-            row.set_input_purpose(Adw.EntryRowInputPurpose.PASSWORD);
-        } catch (e) {
-            // input purpose not available; the text will be visible, which is
-            // a cosmetic regression on very old shells but not a failure
-        }
         return row;
     }
 }
