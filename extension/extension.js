@@ -945,6 +945,8 @@ class ServerIndicator {
     // (re)connect, so a key changed in the prefs is picked up on reconnect.
     // A 404 (older llama-swap) disables the stream, leaving plain polling.
     _startStream() {
+        if (this._blocked)
+            return;
         this._stream = new EventStream(this._serverUrl, {
             // The stream carries the key like every other route, so the
             // gate applies here too: a blocked entry gets no connection,
@@ -1020,7 +1022,7 @@ class ServerIndicator {
     keyChanged() {
         this._stopLog();
         this._syncLog();
-        this._triggerPoll();
+        this._pollOnce();
     }
 
     _stopLog() {
