@@ -255,8 +255,14 @@ class ServerIndicator {
         menu.addMenuItem(this._unload);
 
         this._open = new PopupMenu.PopupMenuItem('Open Web UI');
-        this._openId = this._open.connect('activate', () =>
-            this._mgr.spawn('xdg-open', [this._serverUrl + '/ui']));
+        this._openId = this._open.connect('activate', () => {
+            // Throws when no application handles the URI.
+            try {
+                Gio.AppInfo.launch_default_for_uri(`${this._serverUrl}/ui`, null);
+            } catch (e) {
+                logError(e, 'llama-swap-indicator open');
+            }
+        });
         menu.addMenuItem(this._open);
 
         this._sep2 = new PopupMenu.PopupSeparatorMenuItem();
@@ -267,7 +273,7 @@ class ServerIndicator {
         // no-servers configure menu still offers both.
         this._settings = new PopupMenu.PopupMenuItem('Settings');
         this._settingsId = this._settings.connect('activate',
-            () => this._mgr.openPrefs());
+            () => this._mgr.openPreferences());
         menu.addMenuItem(this._settings);
 
         // default icon so the panel button is never blank before the first
@@ -1234,12 +1240,9 @@ class ServerIndicator {
         this._statusItem.label.set_text(rows.statusLine);
         this._syncSessionRows(rows.sessionRows);
         this._unload.sensitive = rows.unloadable;
-        // Tooltip so same-shaped icons stay identifiable. Guarded: this
-        // shell build has no St tooltip API, and set_tooltip_text threw a
-        // TypeError that aborted polls and killed indicators on rebuild.
-        if (typeof this._button.set_tooltip_text === 'function')
-            this._button.set_tooltip_text(
-                `${rows.nameLine} (${rows.statusLine})`);
+        // Tooltip so same-shaped icons stay identifiable.
+        this._button.set_tooltip_text(
+            `${rows.nameLine} (${rows.statusLine})`);
     }
 
     // A read-only, full-contrast, centered data row (name, status, and the
@@ -1458,11 +1461,11 @@ export default class LlamaSwapIndicator extends Extension {
         const menu = button.menu;
         const addServer = new PopupMenu.PopupMenuItem('Add server\u2026');
         this._configureAddId = addServer.connect('activate',
-            () => this.openPrefs());
+            () => this.openPreferences());
         menu.addMenuItem(addServer);
         const settings = new PopupMenu.PopupMenuItem('Settings');
         this._configureSetId = settings.connect('activate',
-            () => this.openPrefs());
+            () => this.openPreferences());
         menu.addMenuItem(settings);
 
         this._configureKey = `${NAME}:configure`;
@@ -1472,17 +1475,15 @@ export default class LlamaSwapIndicator extends Extension {
         this._configureSettings = settings;
     }
 
+    // Disconnect the row handlers, then remove the button. The rows
+    // are children of that button and go with it.
     _destroyConfigureButton() {
-        if (this._configureAddServer && this._configureAddId) {
+        if (this._configureAddServer && this._configureAddId)
             this._configureAddServer.disconnect(this._configureAddId);
-            this._configureAddServer.destroy();
-        }
+        if (this._configureSettings && this._configureSetId)
+            this._configureSettings.disconnect(this._configureSetId);
         this._configureAddServer = null;
         this._configureAddId = null;
-        if (this._configureSettings && this._configureSetId) {
-            this._configureSettings.disconnect(this._configureSetId);
-            this._configureSettings.destroy();
-        }
         this._configureSettings = null;
         this._configureSetId = null;
         if (this._configureButton) {
@@ -1505,40 +1506,26 @@ export default class LlamaSwapIndicator extends Extension {
             if (key === NAME || key.startsWith(NAME + ':')) {
                 const actor = area[key];
                 delete area[key];
-                if (actor && actor.destroy)
+                if (actor)
                     actor.destroy();
             }
         }
     }
 
-    openPrefs() {
-        this.spawn('gnome-extensions', ['prefs', this.uuid]);
-    }
-
+    // Share start/stop are the user's own argv. communicate reaps the
+    // child. The first argument is stdin, which these commands do not use.
     spawn(cmd, args) {
         try {
             const proc = Gio.Subprocess.new([cmd].concat(args),
                 Gio.SubprocessFlags.STDOUT_SILENCE |
                 Gio.SubprocessFlags.STDERR_SILENCE);
-            // communicate_utf8_async argument count differs across GJS
-            // versions: (cancellable, user_data, cb) here
-            try {
-                proc.communicate_utf8_async(null, null, () => {});
-            } catch (e) {
-                proc.communicate_utf8_async(null, () => {});
-            }
+            proc.communicate_utf8_async(null, null, () => {});
         } catch (e) {
             logError(e, 'llama-swap-indicator spawn');
         }
     }
 
-    // timeout_add_seconds argument count differs across GJS versions:
-    // (priority, interval, cb) here, (interval, cb) on older bindings
     addTimeout(interval, cb) {
-        try {
-            return GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, cb);
-        } catch (e) {
-            return GLib.timeout_add_seconds(interval, cb);
-        }
+        return GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, cb);
     }
 }

@@ -150,8 +150,6 @@ function runCommand(cmdline, cb) {
         answer({ error: 'timed out' });
         return false;
     });
-    // communicate_utf8_async argument count differs across GJS versions:
-    // (cancellable, user_data, cb) here, (cancellable, cb) on older bindings.
     const onDone = (p, res) => {
         // After the timeout the process is killed: get_exit_status() on a
         // signal-killed process journals a GLib-GIO-CRITICAL that try/catch
@@ -185,11 +183,8 @@ function runCommand(cmdline, cb) {
             answer({ stdout, exitStatus: -1 });
         }
     };
-    try {
-        proc.communicate_utf8_async(null, null, onDone);
-    } catch (e) {
-        proc.communicate_utf8_async(null, onDone);
-    }
+    // The first argument is stdin. This command does not write one.
+    proc.communicate_utf8_async(null, null, onDone);
 }
 
 // Async status read for one entry. cb receives null when the entry has no
