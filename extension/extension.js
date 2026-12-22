@@ -1,31 +1,7 @@
-// Panel indicator for llama-swap servers: one panel icon and one menu per
-// enabled server, in the prefs order. Nothing system-specific is baked in:
-// the server list, per-server API key (Secret Service), and sharing commands
-// all come from the prefs.
-//
-// Model status is stream-first: the server event stream's modelStatus
-// snapshots are the immediate source for the displayed model state
-// (js/streamstate.js derives it), while /running polls reconcile missed
-// events and supply what a snapshot does not carry: transport, auth and
-// HTTP errors, metrics, and the proxy address. Poll-state derivation is
-// pure (js/pollstate.js, harness-tested); the per-model log stream only
-// adds transient prefill/rate text. Busy state and last activity come from
-// backend metrics via the proxy's /upstream route (any client with a valid
-// key), falling back to the direct backend port. HTTP is libsoup:
-// in-process and event-driven; only the sharing commands are subprocesses.
-//
-// The trusted-route gate (js/trust.js, applied by js/route.js): an entry
-// with an API key whose route is plain HTTP to a non-loopback host that is
-// not on the trusted list gets zero traffic and a blocked panel state until
-// the user approves the host, from the menu or the prefs. Every Soup message
-// is built in route.js, so no outbound path can attach the key and skip the
-// gate. The server-controlled proxy fallback is gated on the proxy host, so
-// a malicious server cannot point the keyed metrics fetch at its own host.
-//
-// The certificate gate lives in route.js too. accept-certificate accepts an
-// unverified chain only for the host libsoup is handshaking with, and only
-// when that host is on the same trusted list. A verified chain never fires
-// the signal. An unapproved host gets the plaintext block, with the reason.
+// One panel icon and menu per enabled server. Model status comes from the
+// event stream; polls reconcile missed events and carry metrics, proxy, and
+// errors. Every Soup message is built in js/route.js, which applies the
+// trusted-route and certificate gates.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -360,86 +336,28 @@ class ServerIndicator {
         this._stopLog();
     }
 
-    // Undo everything the constructor did: stop timers, abort this server's
-    // HTTP, disconnect handlers, destroy widgets, remove the panel entry.
-    // Explicit per-field calls, no loops.
+    // Disconnect handlers before the panel button goes. The menu rows are
+    // children of that button and are destroyed with it.
     destroy() {
         this.stop();
         if (this._session) {
             this._session.abort();
             this._session = null;
         }
-        if (this._shareRow && this._shareId) {
+        if (this._shareRow && this._shareId)
             this._shareRow.disconnect(this._shareId);
-            this._shareRow.destroy();
-        }
-        this._shareRow = null;
-        this._shareId = null;
-        if (this._shareStopRow && this._shareStopId) {
+        if (this._shareStopRow && this._shareStopId)
             this._shareStopRow.disconnect(this._shareStopId);
-            this._shareStopRow.destroy();
-        }
-        this._shareStopRow = null;
-        this._shareStopId = null;
-        if (this._shareStartRow && this._shareStartId) {
+        if (this._shareStartRow && this._shareStartId)
             this._shareStartRow.disconnect(this._shareStartId);
-            this._shareStartRow.destroy();
-        }
-        this._shareStartRow = null;
-        this._shareStartId = null;
-        if (this._unload && this._unloadId) {
+        if (this._unload && this._unloadId)
             this._unload.disconnect(this._unloadId);
-            this._unload.destroy();
-        }
-        this._unload = null;
-        this._unloadId = null;
-        if (this._open && this._openId) {
+        if (this._open && this._openId)
             this._open.disconnect(this._openId);
-            this._open.destroy();
-        }
-        this._open = null;
-        this._openId = null;
-        if (this._settings && this._settingsId) {
+        if (this._settings && this._settingsId)
             this._settings.disconnect(this._settingsId);
-            this._settings.destroy();
-        }
-        this._settings = null;
-        this._settingsId = null;
-        if (this._approveItem && this._approveId) {
+        if (this._approveItem && this._approveId)
             this._approveItem.disconnect(this._approveId);
-            this._approveItem.destroy();
-        }
-        this._approveItem = null;
-        this._approveId = null;
-        if (this._warningItem) {
-            this._warningItem.destroy();
-            this._warningItem = null;
-        }
-        if (this._tlsWarnItem) {
-            this._tlsWarnItem.destroy();
-            this._tlsWarnItem = null;
-        }
-        this._tlsWarnLabel = null;
-        if (this._statusItem) {
-            this._statusItem.destroy();
-            this._statusItem = null;
-        }
-        if (this._nameItem) {
-            this._nameItem.destroy();
-            this._nameItem = null;
-        }
-        if (this._sep1) {
-            this._sep1.destroy();
-            this._sep1 = null;
-        }
-        if (this._sep2) {
-            this._sep2.destroy();
-            this._sep2 = null;
-        }
-        if (this._icon) {
-            this._icon.destroy();
-            this._icon = null;
-        }
         if (this._button) {
             const area = Main.panel.statusArea;
             if (area && area[this.statusKey] === this._button)
@@ -447,6 +365,13 @@ class ServerIndicator {
             this._button.destroy();
             this._button = null;
         }
+        this._shareRow = this._shareStopRow = this._shareStartRow = null;
+        this._shareId = this._shareStopId = this._shareStartId = null;
+        this._unload = this._open = this._settings = this._approveItem = null;
+        this._unloadId = this._openId = this._settingsId = this._approveId = null;
+        this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
+        this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
+        this._icon = null;
         this._icons = {};
         this._menu = null;
         this._status = null;

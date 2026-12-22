@@ -1,25 +1,8 @@
-// Prefs dialog for the llama-swap indicator. Runs in a separate process from
-// the shell (the Extensions app hosts it via the ExtensionPreferences API).
-// Non-secret settings go through config.js (GSettings/dconf); per-server API
-// keys through keyring.js (Secret Service).
-//
-// The Servers group is a list editor: one expander row per server (name, URL
-// with inline validation and a plaintext-HTTP warning badge, API key,
-// optional sharing commands, enabled switch, drag handle, delete button),
-// with "Add server" as the last item. Structural changes write the whole
-// list to the `servers` dconf key immediately; field edits are debounced
-// (400 ms) with a flush on window close, so typing does not rebuild the
-// panel on every keystroke. The shell picks the writes up through its
-// config onChange hook.
-//
-// The trusted-route UI (js/trust.js) backs the route gates: a blocked
-// server row (plaintext, or an unverified HTTPS certificate) grays its
-// title and shows an "Approve route" button opening the matching
-// approval dialog; the certificate row is fed by the shell's
-// tls-observations record, since prefs sends no HTTP. The "Trusted
-// hosts" group lists approved hosts with a Forget button and serves
-// both gates; a server whose reported proxy host was skipped gets an
-// approval row of its own.
+// Prefs for the llama-swap indicator, a separate process from the shell.
+// Settings go through config.js, API keys through keyring.js. Structural
+// edits write dconf immediately; field edits are debounced so the panel
+// does not rebuild on every keystroke. A blocked server row comes from
+// js/trust.js and the shell's tls-observations record.
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
