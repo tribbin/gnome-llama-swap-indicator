@@ -30,17 +30,6 @@ function appendBytes(a, b) {
 const BUFFER_CAP = 65536;
 
 export class EventStream {
-    // url: the server base URL (trailing slashes trimmed here). opts:
-    //   getKey(cb)          cb(key) with the API key string or null
-    //   trustedHosts        trusted-host list for the gates in route.js
-    //   onBlocked(why)      the gate refused this connect (`true` or
-    //                       'resume')
-    //   addTimeout(sec, cb) manager timer helper, seconds
-    //   sessionTimeoutS     session lifetime override in seconds (tests)
-    //   onEvent(type, data) one parsed event
-    //   onOpen()            the stream is open (initial snapshot follows)
-    //   onClose(err)        the stream closed or failed to open (err or null)
-    //   onUnsupported()     the server has no /api/events (404); stop retrying
     constructor(url, opts) {
         this._url = (url || '').replace(/\/+$/, '') + '/api/events';
         this._opts = opts || {};

@@ -382,12 +382,8 @@ class ServerIndicator {
 
     // ---- plumbing --------------------------------------------------------
 
-    // libsoup send_and_read_async: in-process and event-driven. Network
-    // errors throw and surface as err; HTTP statuses (401/403 included) come
-    // back via msg.get_status(). key is the API key string, or null. The
-    // callback's fourth argument is the message's certificate state
-    // ({ errors, cert, host }) or null on a route that never handshook,
-    // set on success and on a rejected handshake alike.
+    // A network failure throws. An HTTP status, including 401 and 403, comes
+    // back from msg.get_status() and is not an error.
     _httpGet(url, key, cb) {
         const req = openRequest('GET', url, key, this._mgr.trustedHosts);
         if (this._refuseRoute(req.blocked))
@@ -587,20 +583,13 @@ class ServerIndicator {
         getKey(this._entry.keySlot, key => {
             if (this._stopped || !this._pollGate.current(gen))
                 return;
-            // The gate resolves here, inside the key read, because the
-            // decision needs key presence. Blocked: zero traffic, the
-            // blocked state, nothing scheduled; it lifts only on a config
-            // change (a trusted-hosts edit rebuilds, a key edit re-polls).
+            // The decision needs key presence, so it runs inside the read.
             if (blockDecision(url, Boolean(key),
                     this._mgr.trustedHosts).blocked) {
                 this._enterBlocked();
                 return;
             }
             if (this._blocked) {
-                // The plaintext block lifts in place (the key was removed);
-                // the certificate block lifts only on a rebuild, because
-                // re-evaluating it needs the fresh handshake this attempt
-                // would otherwise skip.
                 if (this._blockedKind !== 'plain')
                     return;
                 this._exitBlocked();
@@ -953,11 +942,7 @@ class ServerIndicator {
         });
     }
 
-    // The route's certificate failed verification on an unapproved host:
-    // the blocked state the plaintext gate uses, with the certificate
-    // reason, and an approval dialog that names the certificate. The block
-    // lifts only on a rebuild: approving writes trusted-hosts, a
-    // structural change.
+    // The plaintext block's state, with the certificate reason.
     _enterTlsBlocked(tls) {
         if (this._blocked)
             return;
