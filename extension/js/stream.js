@@ -50,7 +50,7 @@ const BUFFER_CAP = 65536;
 export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
-    //   trustedHosts        trusted-host list for the plaintext gate
+    //   trustedHosts        trusted-host list for the gates in route.js
     //   onBlocked()         the plaintext gate refused this connect
     //   addTimeout(sec, cb) manager timer helper, seconds
     //   sessionTimeoutS     session lifetime override in seconds (tests)
