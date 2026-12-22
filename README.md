@@ -3,11 +3,12 @@
 A GNOME Shell panel indicator for [llama-swap](https://github.com/mostlygeek/llama-swap)
 servers: one orb in the top panel per server.
 
-<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open" style="border: 1px solid currentColor">
+<img src="img/screenshot-wide.png" alt="The settings dialog with one server, its row closed, and the panel orb with its dropdown open">
 
 ## Features
 
 - One icon per server: down, idle, loading, ready, busy, or blocked.
+- Tells you when a route is unencrypted or the certificate is not trusted.
 - Any number of servers.
 - Live decode speed and prefill progress.
 - Display parallel sessions per server.
@@ -15,7 +16,7 @@ servers: one orb in the top panel per server.
 - Optional sharing control, driven by your own scripts.
 - Settings stored in dconf, API keys in your keyring.
 
-<img src="img/states.svg" alt="The five panel icon states: down, idle, loading, ready, busy" width="100%">
+<img src="img/states.svg" alt="The six panel icon states: down, idle, loading, ready, busy, blocked" width="100%">
 
 ## Install
 
@@ -30,7 +31,7 @@ a newer release.
 
 ## Configuration
 
-<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands" style="border: 1px solid currentColor">
+<img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands">
 
 The sharing integration is optional and runs your own scripts
 to cover your needs.
