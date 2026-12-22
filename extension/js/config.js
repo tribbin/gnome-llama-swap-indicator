@@ -1,24 +1,7 @@
-// Config store for the llama-swap indicator: GSettings/dconf, non-secret
-// settings only (the API key lives in the Secret Service, see keyring.js).
-//
-// A plain Gio.Settings.new() cannot find a schema in the extension's private
-// directory (an earlier unhandled error disrupted the session). Load the
-// compiled schema from that directory explicitly. Standard GNOME extension
-// installs compile the XML; direct directory copies need the compiled file.
-// If initialization fails, use safe, non-persistent defaults rather than
-// letting a missing schema take down the Shell.
-//
-// The `servers` key holds a JSON array of server entries. A legacy single
-// `server-url` migrates lazily on the first read into a one-entry list; the
-// migration persists so the generated entry id (the keyring slot) is stable
-// across reads and processes.
-//
-// Three keys back the route gates (js/trust.js): `trusted-hosts` is the
-// user-approved host list both gates read (plaintext routes and
-// unverified HTTPS certificates), `tls-observations` is the shell's
-// observation cache of certificate verification flags the settings badge
-// reads, and `reported-proxy-hosts` is the shell's observation cache of
-// untrusted proxy hosts it skipped.
+// Non-secret settings in GSettings. Gio.Settings.new() cannot see a schema
+// in the extension directory, so load the compiled schema from there. A
+// missing schema must not take down the Shell. A legacy server-url migrates
+// once into the servers list so the keyring slot stays stable.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';

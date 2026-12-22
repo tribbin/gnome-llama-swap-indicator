@@ -1,21 +1,6 @@
-// Pure event-stream parsing and derivation for the llama-swap indicator.
-// No shell imports, so the gjs harness exercises the parsing that stream.js
-// (sockets and timers) depends on; the split mirrors pollstate.js.
-//
-// The llama-swap /api/events stream speaks server-sent events; each event
-// carries one envelope whose `data` field is itself a JSON string (parsed
-// twice, see parseEnvelope). Message types seen in the wild (v281):
-// modelStatus, activity, inflight, uiConfig, profileChanged, pauseChanged.
-//
-// Functions:
-//   splitSse(text, leftover)   wire bytes-as-text to complete data messages
-//   parseEnvelope(dataText)    the envelope to { type, data } (data parsed)
-//   modelStatusInfo(models)    the modelStatus snapshot to { kind, model },
-//                              or null when the payload is not a snapshot
-//   modelStatusSignature(models) a stable signature of the model states
-//   ModelStatusTracker         per-server snapshot acceptance: dedupe,
-//                              malformed rejection and reconnect freshness
-//   backoffMs(retries)         the reconnect backoff schedule
+// Event-stream parsing: no shell imports, so the gjs harness can load it.
+// Each SSE event's data field is itself a JSON string, so parseEnvelope
+// parses twice.
 
 // Split SSE wire text into complete event blocks and return their `data`
 // payloads plus the partial leftover for the next chunk. A block is complete

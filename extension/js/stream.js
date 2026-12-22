@@ -1,28 +1,10 @@
-// Shell-side server-sent-events connection for one llama-swap server.
+// One SSE connection to a llama-swap server. extension.js applies the
+// snapshots. A silent death has no error and no EOF, so the session timeout
+// cancels the read and the reconnect resyncs.
 //
-// The design is stream-first: this module owns one SSE connection to
-// <server>/api/events and turns push events into callbacks; extension.js
-// applies the modelStatus snapshots directly and decides what to re-poll.
-// No rendering or derivation here (streamstate.js for the wire format and
-// snapshot decisions, pollstate.js for the state machine).
-//
-// Lifecycle: the key is re-read on every (re)connect via opts.getKey; any
-// close schedules a reconnect with the streamstate.js backoff (the server's
-// initial snapshot resyncs everything, so a reconnect is also a full
-// refresh); a 404 reports opts.onUnsupported once and stops retrying
-// (older llama-swap has no /api/events; interval polling remains).
-//
-// The session lifetime is bounded (STREAM_SESSION_TIMEOUT_S): a connection
-// that dies silently produces no error and no EOF, so the timeout cancels
-// the message and the reconnect resyncs instead of the read hanging forever.
-//
-// One trap:
-// - This GJS build's TextDecoder rejects the `stream` option, so a chunk
-//   boundary inside a multi-byte character would garble it. The read loop
-//   therefore buffers raw bytes and decodes only complete SSE blocks (a
-//   block ends at a blank line; a UTF-8 continuation byte can never be 0x0A,
-//   so a block boundary can never fall inside a multi-byte character).
-//
+// This GJS build's TextDecoder rejects the `stream` option. The read loop
+// decodes only complete SSE blocks: a block ends at a blank line, and a
+// UTF-8 continuation byte is never 0x0A, so that boundary is not mid-character.
 // gi://Soup here is libsoup 3: the only typelib installed is
 // Soup-3.0.typelib. This GJS build binds send_async in the four-argument
 // (msg, io_priority, cancellable, callback) form.
