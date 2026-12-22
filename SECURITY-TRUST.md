@@ -108,6 +108,9 @@ gates read: approving a host for plain HTTP also covers its unverified
 HTTPS certificate, and the other way around, because both approvals say
 the same thing: I vouch for this host even though the system cannot
 verify the route. Forget removes the host and blocks both routes again.
+For an HTTPS host this session has already connected to with an
+unverified certificate, traffic stops at once; a certificate the system
+later trusts is picked up the next time you log in.
 
 ## What the extension never does
 

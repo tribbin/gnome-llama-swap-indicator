@@ -51,7 +51,8 @@ export class EventStream {
     // url: the server base URL (trailing slashes trimmed here). opts:
     //   getKey(cb)          cb(key) with the API key string or null
     //   trustedHosts        trusted-host list for the gates in route.js
-    //   onBlocked()         the plaintext gate refused this connect
+    //   onBlocked(why)      the gate refused this connect (`true` or
+    //                       'resume')
     //   addTimeout(sec, cb) manager timer helper, seconds
     //   sessionTimeoutS     session lifetime override in seconds (tests)
     //   onEvent(type, data) one parsed event
@@ -129,7 +130,7 @@ export class EventStream {
                 // The indicator renders the block and restarts this stream
                 // when the route is allowed again. Do not reconnect meanwhile.
                 if (this._opts.onBlocked)
-                    this._opts.onBlocked();
+                    this._opts.onBlocked(req.blocked);
                 return;
             }
             if (!req.message) {
