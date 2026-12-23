@@ -335,26 +335,11 @@ export class ServerIndicator {
 
     stop() {
         this._stopped = true;
-        if (this._heartbeatId) {
-            GLib.source_remove(this._heartbeatId);
-            this._heartbeatId = null;
-        }
-        if (this._shareTimerId) {
-            GLib.source_remove(this._shareTimerId);
-            this._shareTimerId = null;
-        }
-        if (this._shareRefreshId) {
-            GLib.source_remove(this._shareRefreshId);
-            this._shareRefreshId = null;
-        }
-        if (this._shareSwitchTimeoutId) {
-            GLib.source_remove(this._shareSwitchTimeoutId);
-            this._shareSwitchTimeoutId = null;
-        }
-        if (this._repaintId) {
-            GLib.source_remove(this._repaintId);
-            this._repaintId = null;
-        }
+        this._clearTimer('_heartbeatId');
+        this._clearTimer('_shareTimerId');
+        this._clearTimer('_shareRefreshId');
+        this._clearTimer('_shareSwitchTimeoutId');
+        this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
             this._stream = null;
@@ -405,6 +390,14 @@ export class ServerIndicator {
     }
 
     // ---- plumbing --------------------------------------------------------
+
+    _clearTimer(field) {
+        if (!this[field])
+            return false;
+        GLib.source_remove(this[field]);
+        this[field] = null;
+        return true;
+    }
 
     // A network failure throws. An HTTP status, including 401 and 403, comes
     // back from msg.get_status() and is not an error.
@@ -879,15 +872,9 @@ export class ServerIndicator {
             return;
         this._blocked = true;
         this._blockedKind = kind || 'plain';
-        if (this._heartbeatId) {
-            GLib.source_remove(this._heartbeatId);
-            this._heartbeatId = null;
+        if (this._clearTimer('_heartbeatId'))
             this._heartbeatInterval = null;
-        }
-        if (this._repaintId) {
-            GLib.source_remove(this._repaintId);
-            this._repaintId = null;
-        }
+        this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
             this._stream = null;
