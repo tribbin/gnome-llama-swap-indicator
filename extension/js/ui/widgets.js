@@ -88,13 +88,23 @@ export function makeUnloadChip(model, enabled, unloading, onUnload) {
     const { label: text, active } = unloadChip(model, enabled, unloading);
     const item = new PopupMenu.PopupBaseMenuItem(READ_ONLY);
     item.track_hover = false;
-    const chip = new St.BoxLayout({
-        style: active ? CHIP_STYLE : CHIP_DISABLED_STYLE,
-        reactive: active,
-        track_hover: active,
-        x_expand: true,
-        y_align: Clutter.ActorAlign.CENTER,
-    });
+    // The active chip is a St.Button: its clicked signal is the one click
+    // surface present in every supported Shell (the Clutter action classes
+    // were removed in 49, and their gesture replacements are newer). The
+    // inert chip stays a plain box.
+    const chip = active
+        ? new St.Button({
+            style: CHIP_STYLE,
+            track_hover: true,
+            can_focus: false,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        })
+        : new St.BoxLayout({
+            style: CHIP_DISABLED_STYLE,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
     const label = new St.Label({
         text,
         x_expand: true,
@@ -107,9 +117,7 @@ export function makeUnloadChip(model, enabled, unloading, onUnload) {
         label.style = CHIP_DISABLED_LABEL_STYLE;
     chip.add_child(label);
     if (active) {
-        const click = new Clutter.ClickAction({ enabled: true });
-        click.connect('clicked', () => onUnload(model));
-        chip.add_action(click);
+        chip.connect('clicked', () => onUnload(model));
         chip.connect('notify::hover', () => {
             chip.style = chip.hover ? CHIP_HOVER_STYLE : CHIP_STYLE;
         });
