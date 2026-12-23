@@ -450,6 +450,101 @@ async function main() {
         });
     });
 
+    // A failed read must not become a write: rewriting from an empty map
+    // would clear the item and erase the sibling slots. The hook drives the
+    // read; the checks read the real store back.
+
+    await asyncOp('a timed-out read aborts the write', (finish) => {
+        setKey(TEST_SLOT_A, 'abort-a', () => {
+            setKey(TEST_SLOT_B, 'abort-b', () => {
+                setReadTimeoutForTest(60);
+                setLookupForTest(() => {
+                    // never answers: the read timeout must fire
+                });
+                setKey(TEST_SLOT_A, 'abort-a-edited', ok => {
+                    check('the aborted edit reports failure', ok === false);
+                    setLookupForTest(null);
+                    setReadTimeoutForTest(READ_TIMEOUT_MS);
+                    invalidate();
+                    getKey(TEST_SLOT_A, a => {
+                        check('slot A kept its stored key', a === 'abort-a',
+                            `got '${a}'`);
+                        getKey(TEST_SLOT_B, b => {
+                            check('slot B was untouched', b === 'abort-b',
+                                `got '${b}'`);
+                            clearKey(TEST_SLOT_A, () => {
+                                clearKey(TEST_SLOT_B, () => finish(true));
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+
+    await asyncOp('a lookup error aborts a clear', (finish) => {
+        setKey(TEST_SLOT_A, 'err-a', () => {
+            setKey(TEST_SLOT_B, 'err-b', () => {
+                setLookupForTest(() => {
+                    throw new Error('simulated lookup error');
+                });
+                setKey(TEST_SLOT_B, '', ok => {
+                    check('the aborted clear reports failure', ok === false);
+                    setLookupForTest(null);
+                    invalidate();
+                    getKey(TEST_SLOT_A, a => {
+                        check('slot A kept its stored key', a === 'err-a',
+                            `got '${a}'`);
+                        getKey(TEST_SLOT_B, b => {
+                            check('the cleared slot kept its key',
+                                b === 'err-b', `got '${b}'`);
+                            clearKey(TEST_SLOT_A, () => {
+                                clearKey(TEST_SLOT_B, () => finish(true));
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+
+    // A genuinely empty map is a successful read, unlike a failed one. This
+    // write replaces the item, so it must run while the store is empty.
+    await asyncOp('an empty successful read allows a first key', (finish) => {
+        setLookupForTest(cb => cb({}));
+        setKey('test-harness-first', 'first-key', ok => {
+            check('the first key reports success', ok === true);
+            setLookupForTest(null);
+            invalidate('test-harness-first');
+            getKey('test-harness-first', key => {
+                check('the first key is stored', key === 'first-key',
+                    `got '${key}'`);
+                setKey('test-harness-first', '', () => finish(true));
+            });
+        });
+    });
+
+    await asyncOp('editing one slot leaves the sibling intact', (finish) => {
+        setKey(TEST_SLOT_A, 'edit-a1', () => {
+            setKey(TEST_SLOT_B, 'edit-b', () => {
+                setKey(TEST_SLOT_A, 'edit-a2', () => {
+                    invalidate();
+                    getKey(TEST_SLOT_A, a => {
+                        check('the edited slot holds the new key',
+                            a === 'edit-a2', `got '${a}'`);
+                        getKey(TEST_SLOT_B, b => {
+                            check('the sibling kept its key', b === 'edit-b',
+                                `got '${b}'`);
+                            clearKey(TEST_SLOT_A, () => {
+                                clearKey(TEST_SLOT_B, () => finish(true));
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+
     section('sharing.js (status convention + plan)');
 
     // Pure status convention: off/blocked first, then on/allowed, as whole

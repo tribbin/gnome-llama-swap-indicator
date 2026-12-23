@@ -43,7 +43,8 @@ export const READ_TIMEOUT_MS = 3000;
 let _readTimeoutMs = READ_TIMEOUT_MS;
 
 // Test hooks: shrink the read timeout, and swap the lookup (it drives the
-// callback with a map, or never, to simulate a hang).
+// callback with a map, null for a failed read, or never, to simulate a
+// hang).
 export function setReadTimeoutForTest(ms) {
     _readTimeoutMs = ms;
 }
@@ -89,7 +90,7 @@ export function hasKey(slot) {
 
 // Parse the item's password into a plain object. Anything that is not a JSON
 // object (no item, unparseable text, an array) reads as an empty map: a
-// corrupt item must not wedge the store.
+// corrupt item must not wedge the store, and the next write replaces it.
 function parseMap(text) {
     if (!text)
         return {};
@@ -108,8 +109,9 @@ function keyOf(map, slot) {
     return typeof v === 'string' ? v : '';
 }
 
-// Read the whole map. cb(map); on any D-Bus failure the map is empty.
-// First answer wins: the timeout, the reply or a sync error; the rest drop.
+// Read the whole map. cb(map): the parsed map (possibly empty), or null when
+// the read failed (timeout, D-Bus error). First answer wins: the timeout,
+// the reply or a sync error; the rest drop.
 function readMap(cb) {
     let settled = false;
     let timerId = null;
@@ -126,7 +128,7 @@ function readMap(cb) {
     try {
         timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, _readTimeoutMs, () => {
             timerId = null;
-            answer({});
+            answer(null);
             return false;
         });
         if (_lookup) {
@@ -139,12 +141,14 @@ function readMap(cb) {
                 text = Secret.password_lookup_finish(result);
             } catch (e) {
                 warnOnce(e);
+                answer(null);
+                return;
             }
             answer(parseMap(text));
         });
     } catch (e) {
         warnOnce(e);
-        answer({});
+        answer(null);
     }
 }
 
@@ -216,6 +220,13 @@ function pumpWrites() {
 export function setKey(slot, key, cb) {
     _writeQueue.push([done => {
         readMap(map => {
+            if (!map) {
+                // The stored map is unknown: writeMap would clear the item
+                // and drop every other slot. Leave the store untouched.
+                if (done)
+                    done(false);
+                return;
+            }
             if (key)
                 map[slot] = key;
             else
@@ -247,13 +258,16 @@ export function getKey(slot, cb) {
         return;
     }
     readMap(map => {
+        // A failed read answers null and reads as empty here: the stamp
+        // below makes the next read after the TTL retry the Secret Service.
+        const m = map || {};
         // Warm the cache with every entry in the map so sibling servers do
         // not each trigger their own D-Bus read. Every entry a read touches
         // is stamped now: the map is the authoritative state.
         const now = Date.now();
-        for (const k of Object.keys(map))
-            _cache.set(k, { key: keyOf(map, k), at: now });
-        const key = keyOf(map, slot);
+        for (const k of Object.keys(m))
+            _cache.set(k, { key: keyOf(m, k), at: now });
+        const key = keyOf(m, slot);
         // Stamp the requested slot even when the map has no entry for it, so
         // a removed key is not re-read on every poll.
         _cache.set(slot, { key, at: now });
