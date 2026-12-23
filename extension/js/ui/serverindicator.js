@@ -12,8 +12,6 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
-import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { readConfig, writeConfig, displayName, urlParses,
          isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
          readTlsObservations, writeTlsObservations } from '../io/config.js';
@@ -36,6 +34,7 @@ import { LogStream } from '../io/logstream.js';
 import { logState } from '../state/logstate.js';
 import { applySlotSignal } from '../state/liveslots.js';
 import { unloadChip, pruneUnloading } from '../state/unloadstate.js';
+import { showTrustDialog } from './dialogs.js';
 
 export const NAME = 'llama-swap-indicator';
 
@@ -875,41 +874,13 @@ export class ServerIndicator {
             this._startStream();
     }
 
-    // The approval dialog's Shell shape, shared by both gates: the copy
-    // and the confirm action differ, the dialog does not. The Shell's
-    // ModalDialog, the same pattern the access dialog uses.
-    _showTrustDialog(copy, onConfirm) {
-        const dialog = new ModalDialog.ModalDialog();
-        const content = new Dialog.MessageDialogContent({
-            title: copy.heading,
-            description: copy.body,
-        });
-        dialog.contentLayout.add_child(content);
-        dialog.addButton({
-            label: 'Cancel',
-            action: () => dialog.close(),
-            key: Clutter.KEY_Escape,
-        });
-        dialog.addButton({
-            label: copy.confirm,
-            action: () => {
-                onConfirm();
-                dialog.close();
-            },
-        });
-        // A failed grab leaves the dialog unshown; destroy it so it does
-        // not linger in the modal group.
-        if (!dialog.open())
-            dialog.destroy();
-    }
-
     // The approval dialog for this entry's host, from the plaintext
     // gate's blocked menu.
     _openTrustDialog() {
         const host = hostFromUrl(this._serverUrl);
         if (!host)
             return;
-        this._showTrustDialog(
+        showTrustDialog(
             trustDialogCopy(host, `Server URL: ${this._serverUrl}`),
             () => this._addTrustedHost(host));
     }
@@ -1006,7 +977,7 @@ export class ServerIndicator {
         const issue = this._tlsIssue || {};
         // The shared trusted list: the certificate endorsement and the
         // plaintext approval are one host-level vouch.
-        this._showTrustDialog(
+        showTrustDialog(
             tlsTrustDialogCopy(host, `Server URL: ${this._serverUrl}`,
                 { subject: issue.subject || null,
                   issuer: issue.issuer || null,
