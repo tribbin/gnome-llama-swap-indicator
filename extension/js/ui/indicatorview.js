@@ -7,9 +7,8 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { displayName } from '../io/config.js';
-import { isPlaintextRemote, isHttpsUrl, tlsCertReason }
-    from '../state/trust.js';
+import { displayName, isPlaintextRemote } from '../io/config.js';
+import { isHttpsUrl, tlsCertReason } from '../state/trust.js';
 import { makeButton, makeDataRow, makeWarningRow, makeUnloadChip,
          DATA_ROW_STYLE } from './widgets.js';
 
