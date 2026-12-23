@@ -5,7 +5,7 @@
 // unloadstate.js has no shell imports, so this is a plain synchronous
 // harness. The timeout wrapper in tools/run-tests.sh is the hard watchdog,
 // as everywhere else (this gjs build has no in-process exit).
-import { unloadChip, pruneUnloading } from '../extension/js/unloadstate.js';
+import { unloadChip, pruneUnloading } from '../extension/js/state/unloadstate.js';
 
 let failures = 0;
 let passes = 0;

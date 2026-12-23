@@ -12,11 +12,11 @@ import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration, readReportedProxyHosts,
          writeReportedProxyHosts, readTlsObservations, onChange }
-    from './js/config.js';
-import { getKey, setKey, clearKey } from './js/keyring.js';
+    from './js/io/config.js';
+import { getKey, setKey, clearKey } from './js/io/keyring.js';
 import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
          isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
-    from './js/trust.js';
+    from './js/state/trust.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the

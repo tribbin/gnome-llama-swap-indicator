@@ -8,7 +8,7 @@
 // is the hard watchdog, as everywhere else.
 import Soup from 'gi://Soup';
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure,
-         messageHost } from '../extension/js/route.js';
+         messageHost } from '../extension/js/io/route.js';
 
 let failures = 0;
 let passes = 0;

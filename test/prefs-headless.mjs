@@ -36,7 +36,7 @@ import GLib from 'gi://GLib';
 import { readConfig, writeConfig, normalizeEntry, bumps,
          simulateExternalChange } from './config-stub.mjs';
 import { writes as keyringWrites, seedKey } from './keyring-stub.mjs';
-import { isPlaintextRemote } from '../extension/js/config.js';
+import { isPlaintextRemote } from '../extension/js/io/config.js';
 
 const _url = import.meta.url.replace(/^file:\/\//, '');
 const HERE = GLib.path_get_dirname(_url);            // test/
@@ -89,9 +89,9 @@ function generate() {
     // harness can never write the live dconf; the keyring is stubbed too, so
     // a key-row write stays in memory as well. trust.js is pure and stays
     // real; only its relative path needs rebasing for test/.
-    src = src.replace("from './js/config.js'", "from './config-stub.mjs'");
-    src = src.replace("from './js/keyring.js'", "from './keyring-stub.mjs'");
-    src = src.replace("from './js/trust.js'", "from '../extension/js/trust.js'");
+    src = src.replace("from './js/io/config.js'", "from './config-stub.mjs'");
+    src = src.replace("from './js/io/keyring.js'", "from './keyring-stub.mjs'");
+    src = src.replace("from './js/state/trust.js'", "from '../extension/js/state/trust.js'");
 
     GLib.file_set_contents(UNDER_TEST, src, -1);
     return true;

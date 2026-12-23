@@ -17,14 +17,14 @@
 import GLib from 'gi://GLib';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration, onChange, readReportedProxyHosts,
-         writeReportedProxyHosts } from '../extension/js/config.js';
+         writeReportedProxyHosts } from '../extension/js/io/config.js';
 import { getKey, setKey, clearKey, hasKey, invalidate, cacheFresh,
          setCacheTtlForTest, CACHE_TTL_MS, setReadTimeoutForTest,
-         setLookupForTest, READ_TIMEOUT_MS } from '../extension/js/keyring.js';
+         setLookupForTest, READ_TIMEOUT_MS } from '../extension/js/io/keyring.js';
 import { parseShareState, sharePlan, shareRowText, shareClickAction,
          shareToggleAvailable, shareStatusAsync, shareRun,
          expandArgv, SHARE_STATUS_TIMEOUT_MS,
-         setStatusTimeoutForTest } from '../extension/js/sharing.js';
+         setStatusTimeoutForTest } from '../extension/js/io/sharing.js';
 
 // The extension directory, resolved relative to this test file (gjs in this
 // build does not expose the URL constructor, so parse the file:// URL by hand).

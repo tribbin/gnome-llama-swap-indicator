@@ -5,7 +5,7 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import { hostFromUrl, isLoopbackHost } from './trust.js';
+import { hostFromUrl, isLoopbackHost } from '../state/trust.js';
 
 const SCHEMA_ID = 'org.gnome.shell.extensions.llama-swap-indicator';
 

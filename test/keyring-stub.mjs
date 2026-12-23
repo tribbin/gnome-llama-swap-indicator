@@ -1,4 +1,4 @@
-// In-memory stand-in for extension/js/keyring.js, used by the prefs harness
+// In-memory stand-in for extension/js/io/keyring.js, used by the prefs harness
 // (test/prefs-headless.mjs). The prefs API key row reads via getKey and writes
 // via setKey; against the real Secret Service a write would touch the live
 // keyring, so the harness swaps this in instead. The stub stores keys in a

@@ -10,8 +10,8 @@
 // as everywhere else (this gjs build has no in-process exit).
 import { splitSse, parseEnvelope, modelStatusInfo, modelStatusSignature,
          modelStatusShapeOk, ModelStatusTracker, backoffMs, inflightUpdate }
-    from '../extension/js/streamstate.js';
-import { runningInfo } from '../extension/js/pollstate.js';
+    from '../extension/js/state/streamstate.js';
+import { runningInfo } from '../extension/js/state/pollstate.js';
 
 let failures = 0;
 let passes = 0;

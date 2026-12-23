@@ -9,8 +9,8 @@
 // build has no in-process exit).
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus, statusRows,
          nextStreamStatus, idleText, touch, pollIntervalSec,
-         PollGate } from '../extension/js/pollstate.js';
-import { logState } from '../extension/js/logstate.js';
+         PollGate } from '../extension/js/state/pollstate.js';
+import { logState } from '../extension/js/state/logstate.js';
 
 let failures = 0;
 let passes = 0;
