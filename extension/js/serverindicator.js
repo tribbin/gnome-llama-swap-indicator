@@ -399,6 +399,10 @@ export class ServerIndicator {
         return true;
     }
 
+    _log(msg) {
+        log(`llama-swap-indicator: ${displayName(this._entry)}: ${msg}`);
+    }
+
     // A network failure throws. An HTTP status, including 401 and 403, comes
     // back from msg.get_status() and is not an error.
     _httpGet(url, key, cb) {
@@ -802,8 +806,7 @@ export class ServerIndicator {
             // (approve it in the prefs), not a per-poll diagnostic.
             if (!this._loggedProxyHosts.has(host)) {
                 this._loggedProxyHosts.add(host);
-                log(`llama-swap-indicator: ${displayName(this._entry)}: `
-                    + `skipping untrusted proxy host ${host}; `
+                this._log(`skipping untrusted proxy host ${host}; `
                     + 'approve the route in the settings');
             }
         } else if (typeof prev === 'string') {
@@ -844,8 +847,7 @@ export class ServerIndicator {
         if (!host || this._loggedRedirectHosts.has(host))
             return;
         this._loggedRedirectHosts.add(host);
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + `route redirected to ${host}, whose certificate is not `
+        this._log(`route redirected to ${host}, whose certificate is not `
             + 'trusted and was not accepted');
     }
 
@@ -1027,8 +1029,7 @@ export class ServerIndicator {
             'tls');
         // One journal line per block, like the skipped-proxy line: a
         // blocked entry does not re-poll, so this cannot flood.
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + `blocked: certificate not trusted (${reason}); `
+        this._log(`blocked: certificate not trusted (${reason}); `
             + 'approve the route in the server menu');
     }
 
@@ -1151,8 +1152,7 @@ export class ServerIndicator {
             onUnsupported: () => {
                 this._streamDisabled = true;
                 this._retuneHeartbeat();
-                log(`llama-swap-indicator: ${displayName(this._entry)}: `
-                    + 'server has no /api/events; polling only');
+                this._log('server has no /api/events; polling only');
             },
         });
         this._stream.start();
@@ -1199,8 +1199,8 @@ export class ServerIndicator {
         this._retuneHeartbeat();
         if (ok)
             return;
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + 'modelStatus payload is not an array; polling at the configured interval');
+        this._log('modelStatus payload is not an array; '
+            + 'polling at the configured interval');
         this._triggerPoll();
     }
 
@@ -1472,7 +1472,7 @@ export class ServerIndicator {
         this._iconState = state;
         // a real state change (idle, down, loading, ready, busy): worth a
         // journal line, unlike the per-minute aging text in _rows
-        log(`llama-swap-indicator: ${displayName(this._entry)}: icon ${state}`);
+        this._log(`icon ${state}`);
         const file = GLib.build_filenamev(
             [this._mgr.path, 'icons', `llama-${state}.svg`]);
         if (!this._icons[state])
