@@ -162,7 +162,7 @@ async function main() {
         return origAddSuffix.call(this, widget);
     };
     // Record every widget added to an ExpanderRow, so the sharing section
-    // intro row (an Adw.ActionRow among the EntryRows) can be checked.
+    // rows can be checked.
     const addedRows = [];
     const origAddRow = Adw.ExpanderRow.prototype.add_row;
     Adw.ExpanderRow.prototype.add_row = function (widget) {
@@ -241,9 +241,10 @@ async function main() {
             dragSources.length > 0, `${dragSources.length} drag sources`);
 
         section('sharing section');
-        // The section intro is a single Adw.ActionRow (title plus wrapping
-        // subtitle); EntryRows are not ActionRows, so this finds it alone.
-        const shareRow = addedRows.find(w => w instanceof Adw.ActionRow);
+        // The section header is the inner expander itself; the title
+        // filter finds it among the server rows, which are expanders too.
+        const shareRow = addedRows.find(w => w instanceof Adw.ExpanderRow
+            && w.get_title() === 'Sharing control (optional)');
         check('sharing info row present',
             Boolean(shareRow) && shareRow.title === 'Sharing control (optional)');
         check('sharing explanation is the row subtitle',
@@ -251,8 +252,52 @@ async function main() {
             && shareRow.subtitle.includes('Scripts the menu runs'));
         check('subtitle does not repeat the optional hint',
             Boolean(shareRow) && !shareRow.subtitle.startsWith('Optional'));
-        check('status row subtitle carries the convention',
-            entryRows.some(r => (r.subtitle || '').includes('off/blocked')));
+        // The command rows are title-only (Adw.EntryRow has no subtitle);
+        // the grouping contract is that they are the sharing expander's
+        // direct content rows.
+        const cmdRow = t => entryRows.find(r => r.get_title() === t);
+        check('three command rows present',
+            Boolean(cmdRow('Allow command'))
+            && Boolean(cmdRow('Block command'))
+            && Boolean(cmdRow('Status command')));
+        check('command rows are the sharing expander content',
+            ['Allow command', 'Block command', 'Status command']
+                .every(t => addedRows.includes(cmdRow(t))));
+        // The built-in template arrow is hidden and a suffix arrow of ours
+        // carries the state by direct call; the swap is checked through the
+        // harness's add_suffix recording.
+        const findBuiltIn = w => {
+            if (w.get_css_classes().includes('expander-row-arrow'))
+                return w;
+            for (let c = w.get_first_child(); c; c = c.get_next_sibling()) {
+                const f = findBuiltIn(c);
+                if (f)
+                    return f;
+            }
+            return null;
+        };
+        const builtInArrow = shareRow ? findBuiltIn(shareRow) : null;
+        check('built-in expander arrow hidden',
+            Boolean(builtInArrow) && !builtInArrow.get_visible());
+        const stateArrow = suffixes.find(s => s.row === shareRow
+            && s.widget instanceof Gtk.Image);
+        check('sharing header carries a state arrow', Boolean(stateArrow));
+        if (shareRow && stateArrow) {
+            // The harness server has no commands: the section starts
+            // collapsed and the arrow starts down.
+            check('unconfigured sharing starts collapsed, arrow down',
+                !shareRow.get_expanded()
+                && stateArrow.widget.get_icon_name() === 'pan-down-symbolic',
+                stateArrow.widget.get_icon_name());
+            shareRow.set_expanded(true);
+            check('state arrow up when expanded',
+                stateArrow.widget.get_icon_name() === 'pan-up-symbolic',
+                stateArrow.widget.get_icon_name());
+            shareRow.set_expanded(false);
+            check('state arrow down again when collapsed',
+                stateArrow.widget.get_icon_name() === 'pan-down-symbolic',
+                stateArrow.widget.get_icon_name());
+        }
 
         await pump(200);
 
@@ -501,6 +546,27 @@ async function main() {
         check('flushed key write bumps the key generation',
             bumps.length === bumpsBeforeClose + 1,
             `bumps ${bumpsBeforeClose} -> ${bumps.length}`);
+
+        section('sharing default states');
+        // A server with commands configured starts its sharing group
+        // expanded; the unconfigured default is checked in the sharing
+        // section above. Placed after the sections that use the main
+        // window's rows on purpose: writeConfig would rebuild that window
+        // underneath them.
+        const sharingExpanders = () => addedRows.filter(w =>
+            w instanceof Adw.ExpanderRow
+            && w.get_title() === 'Sharing control (optional)');
+        const beforeShareBuild = sharingExpanders().length;
+        writeConfig(EXT, { servers: [normalizeEntry({
+            id: 'share-1', name: 'Share server',
+            url: 'http://share.invalid:9000/', shareStart: '/bin/true',
+        })] });
+        const shareWin = new Adw.PreferencesWindow();
+        new PrefsClass().fillPreferencesWindow(shareWin);
+        const shareBuilt = sharingExpanders();
+        check('a server with commands starts expanded',
+            shareBuilt.length === beforeShareBuild + 1
+            && shareBuilt[shareBuilt.length - 1].get_expanded());
 
         // ---- trusted-route gate -------------------------------------------
         // A clean, explicit state for each flow: one plaintext-remote server

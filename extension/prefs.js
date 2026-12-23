@@ -38,6 +38,22 @@ export function computeReorder(list, fromIndex, toIndex, insertBefore) {
 let dropHintCssAdded = false;
 // Same for the plaintext-warning tint.
 let warnTintCssAdded = false;
+// Same for the sharing card and arrow.
+let sharingCssAdded = false;
+
+// The expander arrow is a template child; find it by its CSS class
+// rather than reaching into privates. Returns null when the tree holds
+// no arrow.
+function findArrowImage(widget) {
+    if (widget.get_css_classes().includes('expander-row-arrow'))
+        return widget;
+    for (let c = widget.get_first_child(); c; c = c.get_next_sibling()) {
+        const found = findArrowImage(c);
+        if (found)
+            return found;
+    }
+    return null;
+}
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -277,6 +293,30 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 Gdk.Display.get_default(), warnTintCss,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
             warnTintCssAdded = true;
+        }
+        if (!sharingCssAdded) {
+            // The sharing unit, header and commands alike, is one tinted
+            // card: the tint and the inset live on the expander's own box,
+            // a plain child, because GtkListBox ignores margins on its rows
+            // and the header is not a row of the content list. currentColor
+            // keeps the tint right in light and dark, the idiom the theme
+            // uses for row hover.
+            const sharingCss = new Gtk.CssProvider();
+            sharingCss.load_from_string(
+                '.sharing-expander > box { background-color:'
+                + ' color-mix(in srgb, currentColor 6%, transparent);'
+                + ' border-radius: 10px;'
+                + ' margin-left: 7px; margin-right: 7px;'
+                + ' margin-top: 7px; margin-bottom: 7px; }'
+                + '.sharing-expander list.nested { background-color: transparent; }'
+                + '.sharing-expander row.header { border-bottom: none; }'
+                + '.sharing-expander list.nested > row'
+                + ' { border-bottom: none; }'
+                + '.sharing-arrow-accent { color: var(--accent-color); }');
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), sharingCss,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+            sharingCssAdded = true;
         }
 
         const setDropHint = (row, y) => {
@@ -553,37 +593,59 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             row.add_row(this._makeKeyRow(entry, extPath, keyFlushes,
                 () => refreshRouteState(entry)));
 
-            // One info row explains the three command rows below it (what
-            // sharing is here, what the status command must print). Adw.ActionRow's
-            // title and subtitle labels both wrap, so the sentence stays
-            // readable when narrow.
-            row.add_row(new Adw.ActionRow({
+            // Sharing commands: optional, per server. Stored as
+            // shareStart/shareStop/shareStatus on the entry. The collapsible
+            // group starts open only when the server has commands, so an
+            // unconfigured section stays quiet.
+            const hasShareCommands = ['shareStart', 'shareStop', 'shareStatus']
+                .some(f => (entry[f] || '').trim() !== '');
+            const sharingExpander = new Adw.ExpanderRow({
                 title: 'Sharing control (optional)',
                 subtitle: 'Scripts the menu runs to allow, block, and '
                     + 'check access to this server.',
-            }));
-
-            // Sharing commands: optional, per server. Stored as
-            // shareStart/shareStop/shareStatus on the entry.
-            const commandRow = (field, title, subtitle) => {
+                expanded: hasShareCommands,
+            });
+            sharingExpander.add_css_class('sharing-expander');
+            // The nested expander's built-in arrow does not visually follow
+            // the expanded state in this stack, so it is hidden and a
+            // suffix arrow of ours carries the state by direct call on the
+            // property the revealer already follows: up, accented and full
+            // when expanded; down and dim when collapsed, like the server
+            // rows.
+            const builtInArrow = findArrowImage(sharingExpander);
+            if (builtInArrow)
+                builtInArrow.set_visible(false);
+            const stateArrow = new Gtk.Image({
+                icon_name: 'pan-down-symbolic',
+            });
+            sharingExpander.add_suffix(stateArrow);
+            const paintStateArrow = () => {
+                const expanded = sharingExpander.get_expanded();
+                stateArrow.icon_name = expanded
+                    ? 'pan-up-symbolic' : 'pan-down-symbolic';
+                // 0.55 is the theme's dim level for the collapsed arrow.
+                stateArrow.set_opacity(expanded ? 1 : 0.55);
+                if (expanded)
+                    stateArrow.add_css_class('sharing-arrow-accent');
+                else
+                    stateArrow.remove_css_class('sharing-arrow-accent');
+            };
+            paintStateArrow();
+            sharingExpander.connect('notify::expanded', paintStateArrow);
+            // Title-only rows: Adw.EntryRow has no subtitle property, so a
+            // r.subtitle assignment would be an inert JS property.
+            const commandRow = (field, title) => {
                 const r = new Adw.EntryRow({ title, text: entry[field] || '' });
-                // subtitle is a GObject property here; there is no
-                // set_subtitle() method in this GJS build
-                r.subtitle = subtitle;
                 r.connect('changed', () => {
                     entry[field] = r.get_text();
                     persist();
                 });
                 return r;
             };
-            row.add_row(commandRow('shareStart', 'Allow command',
-                'Runs to allow sharing, e.g. ~/bin/llama-share-enable.sh'));
-            row.add_row(commandRow('shareStop', 'Block command',
-                'Runs to block sharing, e.g. ~/bin/llama-share-disable.sh'));
-            row.add_row(commandRow('shareStatus', 'Status command',
-                'Runs to check sharing state; prints off/blocked or '
-                + 'on/allowed, or exit 0 for on. E.g. '
-                + '~/bin/llama-share-status.sh'));
+            sharingExpander.add_row(commandRow('shareStart', 'Allow command'));
+            sharingExpander.add_row(commandRow('shareStop', 'Block command'));
+            sharingExpander.add_row(commandRow('shareStatus', 'Status command'));
+            row.add_row(sharingExpander);
 
             // Initial badge state: the gate decision needs the key presence,
             // so it lands when the keyring read does.
