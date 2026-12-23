@@ -225,6 +225,11 @@ export class IndicatorView {
         }
     }
 
+    // The warning row for an approved host whose certificate still carries
+    // a problem other than an unknown CA. Driven by the last observed
+    // /running handshake, so a certificate that later becomes valid clears
+    // the row. No row exists on a plain-HTTP entry (the plaintext badge is
+    // a different one) or before the first certificate observation.
     syncTlsBadge(tlsLastErrors, blocked) {
         if (!this._tlsWarnItem)
             return;
