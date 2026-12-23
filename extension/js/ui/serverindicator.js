@@ -94,7 +94,7 @@ export class ServerIndicator {
         // Sharing control: the plan decides which rows exist, the state is
         // the last status read, and the timers are the slow 30 s refresh
         // plus the ~2 s post-click refresh.
-        this._sharing = new SharingControl(entry, this,
+        this._sharing = new SharingControl(entry, this._mgr,
             msg => this._log(msg), () => this._stopped);
         this._sep1 = null;
         this._sep2 = null;
