@@ -1,22 +1,17 @@
 // One server's panel icon and menu: ServerIndicator with its state,
-// polling, streams and gate orchestration. A UI module: it builds Shell
-// widgets (St, PopupMenu, Main), so the gjs harness cannot load it and
-// tests must not import it. extension.js keeps the manager and takes
-// NAME and makeButton from here for the configure button.
+// polling, streams and gate orchestration; js/ui/indicatorview.js builds
+// its widgets. A UI module: the gjs harness cannot load it and tests must
+// not import it. extension.js keeps the manager and takes NAME from here
+// for the configure button.
 
 import GLib from 'gi://GLib';
-import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import St from 'gi://St';
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { readConfig, writeConfig, displayName, urlParses,
-         isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
+         readReportedProxyHosts, writeReportedProxyHosts,
          readTlsObservations, writeTlsObservations } from '../io/config.js';
 import { getKey, invalidate } from '../io/keyring.js';
 import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
-         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
+         tlsCertReason, tlsTrustDialogCopy }
     from '../state/trust.js';
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
     from '../io/route.js';
@@ -34,8 +29,7 @@ import { applySlotSignal } from '../state/liveslots.js';
 import { pruneUnloading } from '../state/unloadstate.js';
 import { showTrustDialog } from './dialogs.js';
 import { SharingControl } from './sharingcontrol.js';
-import { makeDataRow, makeWarningRow, makeUnloadChip,
-         DATA_ROW_STYLE } from './widgets.js';
+import { IndicatorView } from './indicatorview.js';
 
 export const NAME = 'llama-swap-indicator';
 
@@ -45,23 +39,6 @@ export const NAME = 'llama-swap-indicator';
 // snapshot applies directly and reconciles with one poll, so a rapid
 // stopping-to-stopped pair is never dropped.
 const TRIGGER_MIN_INTERVAL_SEC = 1;
-
-// The name row's label style (bold, not the item: font-weight on the item
-// would only inherit, and the theme's own rule on the label would beat it).
-// While the gate blocks, the name grays out: #9a9996 is a legacy GTK
-// gray that reads as dimmed on light and dark alike; the bundled themes
-// define no named colors to reference instead.
-const NAME_STYLE_NORMAL = 'font-weight: bold;';
-const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
-
-// Center the dropdown on the orb; BoxPointer clamps it at screen edges.
-export function makeButton(label) {
-    const button = new PanelMenu.Button(0.5, label, false);
-    const icon = new St.Icon({ icon_size: 16 });
-    button.add_child(icon);
-    return { button, icon };
-}
-
 
 export class ServerIndicator {
     constructor(mgr, entry) {
@@ -83,28 +60,20 @@ export class ServerIndicator {
         // the rules and key shape live in js/state/liveslots.js. Cleared
         // when no model is busy.
         this._liveSlots = new Map();
-        // The menu rows for the running models (one group per model, the
-        // single-model case included), managed by _syncBlockRows.
-        this._blockItems = [];
-        this._handlers = [];
         // the last derived status (pollstate.js): prev for the next poll's
         // activity transitions, and the source for the unload model
         this._status = null;
-        this._icons = {};
         // Sharing control: the plan decides which rows exist, the state is
         // the last status read, and the timers are the slow 30 s refresh
         // plus the ~2 s post-click refresh.
         this._sharing = new SharingControl(entry, this._mgr,
             msg => this._log(msg), () => this._stopped);
-        this._sep1 = null;
-        this._sep2 = null;
         this._stopped = false;
         // _unloadPending serializes the unload POSTs (the shared session's
         // timeout swap is only race-free with one in flight); _unloading marks
         // the models whose chip reads "Unloading ..." until the server drops them.
         this._unloadPending = false;
         this._unloading = new Set();
-        this._sig = null;
         // Trusted-route gate state: _blocked is the rendered state (the
         // decision itself is re-resolved per poll, never cached); the
         // observation caches own the dconf shadows, so only real
@@ -139,112 +108,24 @@ export class ServerIndicator {
         // keeps a dead server from stalling the chain and backs it off quickly
         this._session = new Soup.Session();
         this._session.timeout = 2;
-        this._build();
+        this._view = new IndicatorView({
+            entry,
+            serverUrl: this._serverUrl,
+            statusKey: this.statusKey,
+            mgr: this._mgr,
+            sharing: this._sharing,
+            log: msg => this._log(msg),
+            stopped: () => this._stopped,
+            onApprove: kind => kind === 'plain'
+                ? this._openTrustDialog() : this._openTlsTrustDialog(),
+            onUnload: model => this._unloadModel(model),
+        });
     }
 
-    // The panel button, for the manager's addToStatusArea. A getter keeps
+    // The panel button, for the manager's addToStatusArea. The view keeps
     // the field private while giving the manager a public name.
     get button() {
-        return this._button;
-    }
-
-    _build() {
-        const label = displayName(this._entry);
-        const { button, icon } = makeButton(label);
-        this._button = button;
-        this._icon = icon;
-
-        const menu = button.menu;
-        this._menu = menu;
-
-        this._nameItem = makeDataRow(label);
-        this._nameItem.style = DATA_ROW_STYLE + ' margin-top: 6px;';
-        this._nameItem.label.style = NAME_STYLE_NORMAL;
-        this._statusItem = makeDataRow('');
-        this._warningItem = null;
-        this._tlsWarnItem = null;
-        this._tlsWarnLabel = null;
-        this._approveItem = null;
-        if (isPlaintextRemote(this._serverUrl)) {
-            this._warningItem = makeWarningRow('Unencrypted').item;
-
-            // The blocked state's action: a normal clickable menu item (like
-            // Unload/Open Web UI), shown only while the gate blocks. It
-            // opens the approval dialog; confirming adds the host to
-            // trusted-hosts, which rebuilds the panel unblocked. Built
-            // hidden: arming the block needs the key state, which only the
-            // first poll's key read resolves. The margin-bottom keeps the
-            // same gap to the separator the warning row left.
-            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
-            this._approveItem.style = 'margin-bottom: 6px;';
-            this._on(this._approveItem, 'activate',
-                () => this._openTrustDialog());
-            this._approveItem.actor.visible = false;
-        } else if (isHttpsUrl(this._serverUrl)) {
-            // An endorsement covers an unknown CA only. Expired and hostname
-            // mismatch keep this row until the certificate is fixed.
-            const tlsWarn = makeWarningRow('');
-            this._tlsWarnItem = tlsWarn.item;
-            this._tlsWarnLabel = tlsWarn.label;
-            this._tlsWarnItem.actor.visible = false;
-
-            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
-            this._approveItem.style = 'margin-bottom: 6px;';
-            this._on(this._approveItem, 'activate',
-                () => this._openTlsTrustDialog());
-            this._approveItem.actor.visible = false;
-        }
-        this._statusItem.style = DATA_ROW_STYLE
-            + (this._warningItem || this._tlsWarnItem
-                ? '' : ' margin-bottom: 6px;');
-
-        menu.addMenuItem(this._nameItem);
-        menu.addMenuItem(this._statusItem);
-        if (this._warningItem)
-            menu.addMenuItem(this._warningItem);
-        if (this._tlsWarnItem)
-            menu.addMenuItem(this._tlsWarnItem);
-        if (this._approveItem)
-            menu.addMenuItem(this._approveItem);
-
-        this._sep1 = new PopupMenu.PopupSeparatorMenuItem();
-        menu.addMenuItem(this._sep1);
-
-        // Sharing rows: a toggle row when the entry carries a status command
-        // plus stop and start, otherwise up to two action rows.
-        this._sharing.build(menu);
-
-        // Unloading lives on the per-model chips, so the action group
-        // keeps the route-level actions only.
-
-        this._open = new PopupMenu.PopupMenuItem('Open Web UI');
-        this._on(this._open, 'activate', () => {
-            // Throws when no application handles the URI.
-            try {
-                Gio.AppInfo.launch_default_for_uri(`${this._serverUrl}/ui`, null);
-            } catch (e) {
-                logError(e, 'llama-swap-indicator open');
-            }
-        });
-        menu.addMenuItem(this._open);
-
-        this._sep2 = new PopupMenu.PopupSeparatorMenuItem();
-        menu.addMenuItem(this._sep2);
-
-        // "Add server…" is deliberately not here: "Settings" already opens
-        // the prefs, which is the short path to that. The
-        // no-servers configure menu offers both.
-        this._settings = new PopupMenu.PopupMenuItem('Settings');
-        this._on(this._settings, 'activate',
-            () => this._mgr.openPreferences());
-        menu.addMenuItem(this._settings);
-
-        // default icon so the panel button is never blank before the first
-        // poll completes
-        this._iconFor('idle');
-        // Sets the status row's gap for the (initially hidden) certificate
-        // warning row, the same job the warning item does at build above.
-        this._syncTlsBadge();
+        return this._view.button;
     }
 
     start() {
@@ -278,31 +159,14 @@ export class ServerIndicator {
         this._stopLogs();
     }
 
-    // Disconnect handlers before the panel button goes. The menu rows are
-    // children of that button and are destroyed with it.
     destroy() {
         this.stop();
         if (this._session) {
             this._session.abort();
             this._session = null;
         }
-        for (const [item, id] of this._handlers)
-            item.disconnect(id);
-        this._handlers = [];
         this._sharing.destroy();
-        if (this._button) {
-            const area = Main.panel.statusArea;
-            if (area && area[this.statusKey] === this._button)
-                delete area[this.statusKey];
-            this._button.destroy();
-            this._button = null;
-        }
-        this._open = this._settings = this._approveItem = null;
-        this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
-        this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
-        this._icon = null;
-        this._icons = {};
-        this._menu = null;
+        this._view.destroy();
         this._status = null;
     }
 
@@ -318,10 +182,6 @@ export class ServerIndicator {
 
     _log(msg) {
         log(`llama-swap-indicator: ${displayName(this._entry)}: ${msg}`);
-    }
-
-    _on(item, signal, cb) {
-        this._handlers.push([item, item.connect(signal, cb)]);
     }
 
     // A network failure throws. An HTTP status, including 401 and 403, comes
@@ -643,28 +503,7 @@ export class ServerIndicator {
         // A blocked server reports nothing: drop any recorded proxy host.
         this._syncProxyRecord(null);
         this._status = null;
-        // The approval notice takes the status row's place and replaces the
-        // block and warning rows; the name and action rows stay. The name
-        // goes gray: the entry is set aside until approved.
-        this._syncBlockRows([]);
-        // The multi-model render hides the name row; the blocked state
-        // needs it back, naming the server the approval is about.
-        this._nameItem.actor.visible = true;
-        this._nameItem.label.set_text(displayName(this._entry));
-        this._nameItem.label.style = NAME_STYLE_BLOCKED;
-        this._statusItem.label.set_text(notice
-            || 'This unencrypted network route needs your approval.');
-        if (this._warningItem)
-            this._warningItem.actor.visible = false;
-        // The blocked state replaces the rows: the certificate warning
-        // hides and the status row hands its gap to the approve row.
-        this._syncTlsBadge();
-        if (this._approveItem)
-            this._approveItem.actor.visible = true;
-        // The status row no longer carries its rendered status, so the next
-        // render after the block lifts must not skip on the old signature.
-        this._sig = null;
-        this._iconFor('blocked');
+        this._view.showBlockedState(notice, this._tlsLastErrors);
     }
 
     // The gate no longer blocks (the key was removed, so the route is now
@@ -673,12 +512,7 @@ export class ServerIndicator {
     // text; the repaint timer is the backstop for anything that does not.
     _exitBlocked() {
         this._blocked = false;
-        this._nameItem.label.style = NAME_STYLE_NORMAL;
-        this._statusItem.label.set_text('');
-        if (this._warningItem)
-            this._warningItem.actor.visible = true;
-        if (this._approveItem)
-            this._approveItem.actor.visible = false;
+        this._view.restoreRows();
         this._retuneHeartbeat();
         if (!this._repaintId) {
             this._repaintId = this._mgr.addTimeout(15, () => {
@@ -768,21 +602,6 @@ export class ServerIndicator {
     // /running handshake, so a certificate that later becomes valid clears
     // the row. No row exists on a plain-HTTP entry (the plaintext badge is
     // a different one) or before the first certificate observation.
-    _syncTlsBadge() {
-        if (!this._tlsWarnItem)
-            return;
-        const info = tlsCertReason(this._tlsLastErrors);
-        const show = !this._blocked && Boolean(info.badge);
-        if (show)
-            this._tlsWarnLabel.set_text(info.badge);
-        this._tlsWarnItem.actor.visible = show;
-        // A visible row below the status carries the gap to whatever
-        // follows; the status row needs its own margin only when nothing
-        // does (the blocked state's approve row counts).
-        this._statusItem.style = DATA_ROW_STYLE
-            + (show || this._blocked ? '' : ' margin-bottom: 6px;');
-    }
-
     // The certificate approval dialog for this entry's host, from the
     // certificate gate's blocked menu: it names the certificate the
     // handshake presented and what approving means.
@@ -840,11 +659,11 @@ export class ServerIndicator {
     _render() {
         if (this._stopped || this._blocked || !this._status)
             return;
-        this._syncTlsBadge();
+        this._view.syncTlsBadge(this._tlsLastErrors, this._blocked);
         const rows = statusRows(this._status, displayName(this._entry),
             [...this._liveSlots.values()]);
-        this._rows(rows);
-        this._iconFor(rows.icon);
+        this._view.applyRows(rows, this._unloading);
+        this._view.setIcon(rows.icon);
     }
 
     // ---- event stream ----------------------------------------------------
@@ -1004,92 +823,5 @@ export class ServerIndicator {
             return;
         this._status = touch(this._status, Date.now() / 1000);
         this._render();
-    }
-
-    _rows(rows) {
-        if (this._stopped)
-            return;
-        // Serialize the whole rows object: every field, present and future,
-        // participates in the skip, so a new field cannot silently fail to
-        // redraw. The rows are plain data; serialization is deterministic.
-        // The pending-unload set joins the signature because it changes how
-        // a chip renders without any change to the rows themselves.
-        const sig = JSON.stringify(rows)
-            + '|' + [...this._unloading].sort().join(',');
-        if (sig === this._sig)
-            return;
-        this._sig = sig;
-        if (rows.blocks) {
-            // Every block header reads "Name: model", so the separate
-            // server-name row hides.
-            this._nameItem.actor.visible = false;
-            this._syncBlockRows(rows.blocks);
-            this._statusItem.actor.visible = false;
-            return;
-        }
-        this._nameItem.actor.visible = true;
-        this._nameItem.label.set_text(rows.nameLine);
-        this._syncBlockRows([]);
-        this._statusItem.actor.visible = true;
-        this._statusItem.label.set_text(rows.statusLine);
-    }
-
-    // Rebuilt wholesale on every change; the rows signature in _rows keeps
-    // that rare.
-    _syncBlockRows(blocks) {
-        const want = blocks || [];
-        while (this._blockItems.length > 0)
-            this._blockItems.pop().destroy();
-        if (!want.length)
-            return;
-        // The gap the (hidden) status row would have carried, on the last
-        // row of the last block; same rule _syncTlsBadge applies.
-        const gap = !this._warningItem
-            && !(this._tlsWarnItem && this._tlsWarnItem.actor.visible);
-        let pos = 1;
-        const add = item => {
-            this._blockItems.push(item);
-            this._menu.addMenuItem(item, pos++);
-        };
-        want.forEach((block, i) => {
-            if (i > 0)
-                add(new PopupMenu.PopupSeparatorMenuItem());
-            // The name row hides in this mode, so the first header takes its
-            // top margin.
-            const headerRow = makeDataRow(block.header);
-            headerRow.label.style = NAME_STYLE_NORMAL;
-            if (i === 0)
-                headerRow.style = DATA_ROW_STYLE + ' margin-top: 6px;';
-            add(headerRow);
-            // With two or more live slots the one-row-per-slot lines replace
-            // the status line, whose joined text would only repeat them.
-            if (!block.sessionRows)
-                add(makeDataRow(block.statusLine));
-            (block.sessionRows || []).forEach(text =>
-                add(makeDataRow(text)));
-            add(makeUnloadChip(block.model, block.unloadable,
-                this._unloading.has(block.model),
-                m => this._unloadModel(m)));
-        });
-        if (gap && this._blockItems.length) {
-            const last = this._blockItems[this._blockItems.length - 1];
-            last.style = (last.style || '') + ' margin-bottom: 6px;';
-        }
-    }
-
-    _iconFor(state) {
-        if (this._stopped)
-            return;
-        if (this._iconState === state)
-            return;
-        this._iconState = state;
-        // a real state change (idle, down, loading, ready, busy): worth a
-        // journal line, unlike the per-minute aging text in _rows
-        this._log(`icon ${state}`);
-        const file = GLib.build_filenamev(
-            [this._mgr.path, 'icons', `llama-${state}.svg`]);
-        if (!this._icons[state])
-            this._icons[state] = Gio.FileIcon.new(Gio.File.new_for_path(file));
-        this._icon.set_gicon(this._icons[state]);
     }
 }
