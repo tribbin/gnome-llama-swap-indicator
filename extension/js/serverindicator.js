@@ -46,8 +46,9 @@ const TRIGGER_MIN_INTERVAL_SEC = 1;
 
 // The name row's label style (bold, not the item: font-weight on the item
 // would only inherit, and the theme's own rule on the label would beat it).
-// While the gate blocks, the name grays out: #9a9996 is the theme's own
-// insensitive text color, so it reads as dimmed on light and dark alike.
+// While the gate blocks, the name grays out: #9a9996 is a legacy GTK
+// gray that reads as dimmed on light and dark alike; the bundled themes
+// define no named colors to reference instead.
 const NAME_STYLE_NORMAL = 'font-weight: bold;';
 const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
 
@@ -92,8 +93,6 @@ export class ServerIndicator {
         this._serverUrl = (entry.url || '').replace(/\/+$/, '');
         this.statusKey = `${NAME}:${entry.id}`;
         this._failStreak = 0;
-        // The event stream is the immediate source for the model state:
-        // its snapshots apply directly, and polls reconcile what they miss.
         this._stream = null;
         this._streamDisabled = false;
         this._modelStatusShapeOk = true;
@@ -268,9 +267,8 @@ export class ServerIndicator {
             }
         }
 
-        // No "Unload model" row here any more: unloading lives on the
-        // per-model chips, and the action group keeps the route-level
-        // actions only.
+        // Unloading lives on the per-model chips, so the action group
+        // keeps the route-level actions only.
 
         this._open = new PopupMenu.PopupMenuItem('Open Web UI');
         this._on(this._open, 'activate', () => {
@@ -288,7 +286,7 @@ export class ServerIndicator {
 
         // "Add server…" is deliberately not here: "Settings" already opens
         // the prefs, which is the short path to that. The
-        // no-servers configure menu still offers both.
+        // no-servers configure menu offers both.
         this._settings = new PopupMenu.PopupMenuItem('Settings');
         this._on(this._settings, 'activate',
             () => this._mgr.openPreferences());
@@ -324,9 +322,8 @@ export class ServerIndicator {
             this._repaint();
             return true;
         });
-        // The event stream: one SSE connection per server. While it
-        // is connected the poll interval becomes a slow backstop (see
-        // _retuneHeartbeat); without it the polling behaves as configured.
+        // One SSE connection per server; the poll interval becomes a
+        // slow backstop while it is connected (see _retuneHeartbeat).
         if (this._serverUrl && urlParses(this._serverUrl))
             this._startStream();
     }
@@ -793,8 +790,8 @@ export class ServerIndicator {
         const map = readReportedProxyHosts(this._mgr.path);
         if (host) {
             map[this._entry.id] = host;
-            // One journal line per host: a skipped proxy is actionable
-            // (approve it in the prefs), not a per-poll diagnostic.
+            // One journal line per host: a skipped proxy is actionable,
+            // not a per-poll diagnostic.
             if (!this._loggedProxyHosts.has(host)) {
                 this._loggedProxyHosts.add(host);
                 this._log(`skipping untrusted proxy host ${host}; `
@@ -832,8 +829,8 @@ export class ServerIndicator {
     }
 
     // One journal line per host per indicator: a route that redirects
-    // somewhere the certificate gate did not accept is actionable (the
-    // destination is wrong or unapproved), not a per-poll diagnostic.
+    // somewhere the certificate gate did not accept is actionable, not a
+    // per-poll diagnostic.
     _logRedirectReject(host) {
         if (!host || this._loggedRedirectHosts.has(host))
             return;
@@ -856,10 +853,10 @@ export class ServerIndicator {
     }
 
     // The gate blocks this entry: stop every outbound path and render the
-    // blocked state. Nothing is scheduled here; see the gate comment in
-    // _pollOnce for how the block lifts. notice names what tripped the
-    // gate (the plaintext default or the certificate reason), and kind
-    // records which gate it was for the lift rules.
+    // blocked state. Nothing is scheduled here; the block lifts per the
+    // _blockedKind rule (constructor). notice names what tripped the gate
+    // (the plaintext default or the certificate reason), and kind records
+    // which gate it was for the lift rules.
     _enterBlocked(notice, kind) {
         if (this._blocked)
             return;
@@ -952,9 +949,7 @@ export class ServerIndicator {
     }
 
     // The approval dialog for this entry's host, from the plaintext
-    // gate's blocked menu. Confirming writes trusted-hosts, which is a
-    // structural change: the manager's onChange rebuilds the panel and
-    // the entry comes back unblocked.
+    // gate's blocked menu.
     _openTrustDialog() {
         const host = hostFromUrl(this._serverUrl);
         if (!host)
@@ -965,6 +960,8 @@ export class ServerIndicator {
     }
 
     // Add the host to the trusted list, deduplicated case-insensitively.
+    // Confirming either dialog lands here: a structural change; the
+    // manager's onChange rebuilds the panel and the entry comes back.
     _addTrustedHost(host) {
         const list = readConfig(this._mgr.path).trustedHosts || [];
         const h = (host || '').toLowerCase();
@@ -1046,9 +1043,7 @@ export class ServerIndicator {
 
     // The certificate approval dialog for this entry's host, from the
     // certificate gate's blocked menu: it names the certificate the
-    // handshake presented and what approving means. Confirming writes
-    // trusted-hosts, the shared list, a structural change: the manager's
-    // onChange rebuilds the panel and the entry comes back.
+    // handshake presented and what approving means.
     _openTlsTrustDialog() {
         const host = hostFromUrl(this._serverUrl);
         if (!host)
@@ -1149,9 +1144,8 @@ export class ServerIndicator {
         this._stream.start();
     }
 
-    // Model status comes from the snapshots themselves; activity and
-    // in-flight events still mean "re-read the metrics", rate-limited
-    // because they fire per request.
+    // Activity and in-flight events still mean "re-read the metrics",
+    // rate-limited because they fire per request.
     _onStreamEvent(type, data) {
         if (this._stopped)
             return;

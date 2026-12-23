@@ -470,9 +470,9 @@ async function main() {
 
         section('pending writes before close');
         // Two pending debounced writes at once: a server field edit and an
-        // API key edit, neither landed yet. The key write is the one that
-        // used to be lost: its debounce timer is row-local and the close
-        // flush only wrote the servers list.
+        // API key edit, neither landed yet. The key write is the one at
+        // risk: its debounce timer is row-local, so the close flush must
+        // write it as well as the servers list.
         const mark2 = 'CLOSE-FLUSH-TEST';
         nameRow.set_text(mark2);
         check('pending server write not landed yet',
