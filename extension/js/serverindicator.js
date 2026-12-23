@@ -684,9 +684,7 @@ export class ServerIndicator {
                     .filter(m => m.kind === 'ready' && proxyBlockedFor(m))
                     .map(m => hostFromUrl(m.proxy))[0] || null;
                 this._syncProxyRecord(blockedHost);
-                // Fetch metrics for ready models through the proxy's /upstream
-                // route, falling back to the direct backend port. Loading and
-                // unloading models have no proxy yet.
+                // Loading and unloading models have no proxy yet.
                 const readyModels = info.models.filter(m => m.kind === 'ready');
                 if (!readyModels.length) {
                     this._apply(info);
@@ -700,37 +698,39 @@ export class ServerIndicator {
                         return;
                     this._apply(info);
                 };
-                for (const m of readyModels) {
-                    const proxyBlocked = proxyBlockedFor(m);
-                    const metricsUrl = url + '/upstream/' +
-                        m.model.split('/').map(encodeURIComponent).join('/') +
-                        '/metrics';
-                    this._httpGet(metricsUrl, key, (err2, text) => {
-                        if (this._stopped || !this._pollGate.current(gen))
-                            return;
-                        if (!err2 && typeof text === 'string') {
-                            m.metrics = metricsInfo(text);
-                            allDone();
-                            return;
-                        }
-                        if (proxyBlocked) {
-                            // The fallback would send the key to an untrusted
-                            // plaintext host: skip it, metrics stay null.
-                            m.metrics = null;
-                            allDone();
-                            return;
-                        }
-                        this._httpGet(m.proxy + '/metrics', key,
-                            (err3, text3) => {
-                                if (this._stopped
-                                        || !this._pollGate.current(gen))
-                                    return;
-                                m.metrics = (!err3 && typeof text3 === 'string')
-                                    ? metricsInfo(text3) : null;
-                                allDone();
-                            });
-                    });
-                }
+                for (const m of readyModels)
+                    this._fetchModelMetrics(gen, key, m, proxyBlockedFor(m),
+                        allDone);
+            });
+        });
+    }
+
+    // A superseded generation settles nothing: onDone stays un-called, so
+    // the abandoned poll never applies a stale result.
+    _fetchModelMetrics(gen, key, m, proxyBlocked, onDone) {
+        const metricsUrl = this._serverUrl + '/upstream/' +
+            m.model.split('/').map(encodeURIComponent).join('/') + '/metrics';
+        this._httpGet(metricsUrl, key, (err, text) => {
+            if (this._stopped || !this._pollGate.current(gen))
+                return;
+            if (!err && typeof text === 'string') {
+                m.metrics = metricsInfo(text);
+                onDone();
+                return;
+            }
+            if (proxyBlocked) {
+                // The fallback would send the key to an untrusted
+                // plaintext host: skip it, metrics stay null.
+                m.metrics = null;
+                onDone();
+                return;
+            }
+            this._httpGet(m.proxy + '/metrics', key, (err2, text2) => {
+                if (this._stopped || !this._pollGate.current(gen))
+                    return;
+                m.metrics = (!err2 && typeof text2 === 'string')
+                    ? metricsInfo(text2) : null;
+                onDone();
             });
         });
     }
