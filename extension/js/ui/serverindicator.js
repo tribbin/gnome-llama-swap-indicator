@@ -21,7 +21,8 @@ import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
     from '../io/route.js';
 import { ProxyRecordCache, TlsRecordCache } from '../io/observations.js';
-import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
+import { fetchModelMetrics } from '../io/metrics.js';
+import { runningInfo, httpStatusInfo, nextStatus,
          nextStreamStatus, statusRows, touch, pollIntervalSec,
          PollGate } from '../state/pollstate.js';
 import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
@@ -534,39 +535,18 @@ export class ServerIndicator {
                         return;
                     this._apply(info);
                 };
+                const isStale = () => this._stopped
+                    || !this._pollGate.current(gen);
                 for (const m of readyModels)
-                    this._fetchModelMetrics(gen, key, m, proxyBlockedFor(m),
-                        allDone);
-            });
-        });
-    }
-
-    // A superseded generation settles nothing: onDone stays un-called, so
-    // the abandoned poll never applies a stale result.
-    _fetchModelMetrics(gen, key, m, proxyBlocked, onDone) {
-        const metricsUrl = this._serverUrl + '/upstream/' +
-            m.model.split('/').map(encodeURIComponent).join('/') + '/metrics';
-        this._httpGet(metricsUrl, key, (err, text) => {
-            if (this._stopped || !this._pollGate.current(gen))
-                return;
-            if (!err && typeof text === 'string') {
-                m.metrics = metricsInfo(text);
-                onDone();
-                return;
-            }
-            if (proxyBlocked) {
-                // The fallback would send the key to an untrusted
-                // plaintext host: skip it, metrics stay null.
-                m.metrics = null;
-                onDone();
-                return;
-            }
-            this._httpGet(m.proxy + '/metrics', key, (err2, text2) => {
-                if (this._stopped || !this._pollGate.current(gen))
-                    return;
-                m.metrics = (!err2 && typeof text2 === 'string')
-                    ? metricsInfo(text2) : null;
-                onDone();
+                    fetchModelMetrics({
+                        get: (u, k, cb) => this._httpGet(u, k, cb),
+                        isStale,
+                        serverUrl: url,
+                        key,
+                        m,
+                        proxyBlocked: proxyBlockedFor(m),
+                        onDone: allDone,
+                    });
             });
         });
     }
