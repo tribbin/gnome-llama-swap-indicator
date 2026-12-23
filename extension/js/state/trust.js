@@ -1,6 +1,6 @@
 // Trusted-route decisions: plain data in, plain data out, no shell imports,
-// so the gjs harness can load this module. extension.js and prefs.js share
-// the host parse and the approval copy from here.
+// so the gjs harness can load this module. The Shell side and prefs.js
+// share the host parse and the approval copy from here.
 
 // The scheme and authority of an http(s) URL, or null. Hand-parsed: this GJS
 // build exposes no URL class and no Soup.URI. Case-insensitive scheme.

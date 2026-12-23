@@ -1,7 +1,7 @@
 // The panel button and menu of one server: the name, status, warning and
 // approve rows, the per-model blocks, the badges and the icon.
-// ServerIndicator keeps the state and decides when the view changes. UI
-// module: it builds Shell widgets, so the gjs harness cannot load it and
+// The status controller keeps the state and decides when the view changes.
+// UI module: it builds Shell widgets, so the gjs harness cannot load it and
 // tests must not import it.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';

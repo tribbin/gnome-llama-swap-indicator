@@ -352,8 +352,7 @@ export class StatusController {
                     this._apply(statusInfo);
                     return;
                 }
-                // A 2xx body decides; an unparseable body reads as idle, as
-                // it always has.
+                // A 2xx body decides; an unparseable body reads as idle.
                 let info = runningInfo(body) || { kind: 'idle' };
                 if (info.kind !== 'models') {
                     // No model runs, so the server reports no proxy: drop
