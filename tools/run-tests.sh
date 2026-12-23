@@ -19,6 +19,10 @@ for t in test/trust.mjs test/route.mjs test/pollstate.mjs test/streamstate.mjs t
         status=1
     fi
 done
+echo '== check-imports =='
+if ! timeout 60 python3 tools/check-imports.py; then
+    status=1
+fi
 echo '== test/test.mjs (isolated backends) =='
 if ! timeout 135 tools/run-backend-test.sh; then
     status=1
