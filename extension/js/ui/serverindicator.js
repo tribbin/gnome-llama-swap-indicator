@@ -33,6 +33,7 @@ import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
 import { EventStream } from '../io/stream.js';
 import { LogStream } from '../io/logstream.js';
 import { logState } from '../state/logstate.js';
+import { applySlotSignal } from '../state/liveslots.js';
 import { unloadChip, pruneUnloading } from '../state/unloadstate.js';
 
 export const NAME = 'llama-swap-indicator';
@@ -102,10 +103,9 @@ export class ServerIndicator {
         // One log stream per ready model, keyed by model id: a missing or
         // rejected log connection for one model must not disable another's.
         this._logStreams = new Map();
-        // Per-slot live signals (parallel sessions are parallel slots):
-        // "model|slot id" -> { model, phase, progress, rate, at }. The model
-        // is part of the key because two models can each have a slot 0.
-        // Cleared when no model is busy.
+        // Per-slot live signals (parallel sessions are parallel slots);
+        // the rules and key shape live in js/state/liveslots.js. Cleared
+        // when no model is busy.
         this._liveSlots = new Map();
         // The menu rows for the running models (one group per model, the
         // single-model case included), managed by _syncBlockRows.
@@ -1251,36 +1251,7 @@ export class ServerIndicator {
         if (!signal)
             return;
         const now = Date.now() / 1000;
-        const key = `${model}|${signal.id}`;
-        if (signal.end) {
-            this._liveSlots.delete(key);
-        } else if (signal.start) {
-            // The slot took a new task: its progress starts from zero.
-            this._liveSlots.set(key, { model,
-                phase: 'prefill', progress: null, rate: null, at: now });
-        } else {
-            const prev = this._liveSlots.get(key);
-            // Once prefill is complete, another old progress line must not
-            // move this slot backwards.
-            if (signal.phase === 'prefill'
-                && prev && prev.phase === 'generating')
-                return;
-            this._liveSlots.set(key, {
-                model,
-                phase: signal.phase,
-                progress: signal.phase === 'prefill' ? signal.progress : null,
-                rate: signal.phase === 'generating'
-                    ? (signal.rate || (prev && prev.rate) || null) : null,
-                at: now,
-            });
-        }
-        // Working slots emit every few seconds; a slot whose lines stop
-        // (finished during a stream gap, so no release line arrived) drops
-        // out after a window.
-        for (const [id, entry] of [...this._liveSlots]) {
-            if (now - entry.at > 20)
-                this._liveSlots.delete(id);
-        }
+        applySlotSignal(this._liveSlots, model, signal, now);
         this._status = touch(this._status, now);
         this._render();
     }
