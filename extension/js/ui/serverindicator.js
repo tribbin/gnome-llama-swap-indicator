@@ -1,10 +1,9 @@
-// One server's panel icon and menu: ServerIndicator with its menu rows,
-// chips and gate dialogs. First UI module in js/: it imports St, Clutter,
-// PopupMenu and Main, so the gjs harness cannot load it and tests must not
-// import it. extension.js keeps the manager and takes NAME and makeButton
-// from here for the configure button.
+// One server's panel icon and menu: ServerIndicator with its state,
+// polling, streams and gate orchestration. A UI module: it builds Shell
+// widgets (St, PopupMenu, Main), so the gjs harness cannot load it and
+// tests must not import it. extension.js keeps the manager and takes
+// NAME and makeButton from here for the configure button.
 
-import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
@@ -33,8 +32,10 @@ import { EventStream } from '../io/stream.js';
 import { LogStream } from '../io/logstream.js';
 import { logState } from '../state/logstate.js';
 import { applySlotSignal } from '../state/liveslots.js';
-import { unloadChip, pruneUnloading } from '../state/unloadstate.js';
+import { pruneUnloading } from '../state/unloadstate.js';
 import { showTrustDialog } from './dialogs.js';
+import { makeDataRow, makeWarningRow, makeUnloadChip,
+         DATA_ROW_STYLE } from './widgets.js';
 
 export const NAME = 'llama-swap-indicator';
 
@@ -52,21 +53,6 @@ const TRIGGER_MIN_INTERVAL_SEC = 1;
 // define no named colors to reference instead.
 const NAME_STYLE_NORMAL = 'font-weight: bold;';
 const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
-
-// The per-model Unload chip: a self-highlighting pill (the theme's row
-// highlight would light the whole row); the translucent gray adapts to theme.
-const CHIP_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.2);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.45);';
-const CHIP_HOVER_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.38);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.6);';
-// Loading and unloading show the chip disabled rather than absent, so the
-// block keeps one shape and the menu does not jump when the model is ready.
-const CHIP_DISABLED_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.1);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.25);';
-const CHIP_DISABLED_LABEL_STYLE = 'color: #9a9996;';
 
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
 // 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
@@ -189,18 +175,16 @@ export class ServerIndicator {
         const menu = button.menu;
         this._menu = menu;
 
-        this._readOnly = { activate: false, can_focus: false, hover: false };
-        this._dataRowStyle = 'padding-top: 2px; padding-bottom: 2px;';
-        this._nameItem = this._makeDataRow(label);
-        this._nameItem.style = this._dataRowStyle + ' margin-top: 6px;';
+        this._nameItem = makeDataRow(label);
+        this._nameItem.style = DATA_ROW_STYLE + ' margin-top: 6px;';
         this._nameItem.label.style = NAME_STYLE_NORMAL;
-        this._statusItem = this._makeDataRow('');
+        this._statusItem = makeDataRow('');
         this._warningItem = null;
         this._tlsWarnItem = null;
         this._tlsWarnLabel = null;
         this._approveItem = null;
         if (isPlaintextRemote(this._serverUrl)) {
-            this._warningItem = this._makeWarningRow('Unencrypted').item;
+            this._warningItem = makeWarningRow('Unencrypted').item;
 
             // The blocked state's action: a normal clickable menu item (like
             // Unload/Open Web UI), shown only while the gate blocks. It
@@ -217,7 +201,7 @@ export class ServerIndicator {
         } else if (isHttpsUrl(this._serverUrl)) {
             // An endorsement covers an unknown CA only. Expired and hostname
             // mismatch keep this row until the certificate is fixed.
-            const tlsWarn = this._makeWarningRow('');
+            const tlsWarn = makeWarningRow('');
             this._tlsWarnItem = tlsWarn.item;
             this._tlsWarnLabel = tlsWarn.label;
             this._tlsWarnItem.actor.visible = false;
@@ -228,7 +212,7 @@ export class ServerIndicator {
                 () => this._openTlsTrustDialog());
             this._approveItem.actor.visible = false;
         }
-        this._statusItem.style = this._dataRowStyle
+        this._statusItem.style = DATA_ROW_STYLE
             + (this._warningItem || this._tlsWarnItem
                 ? '' : ' margin-bottom: 6px;');
 
@@ -963,7 +947,7 @@ export class ServerIndicator {
         // A visible row below the status carries the gap to whatever
         // follows; the status row needs its own margin only when nothing
         // does (the blocked state's approve row counts).
-        this._statusItem.style = this._dataRowStyle
+        this._statusItem.style = DATA_ROW_STYLE
             + (show || this._blocked ? '' : ' margin-bottom: 6px;');
     }
 
@@ -1240,110 +1224,25 @@ export class ServerIndicator {
                 add(new PopupMenu.PopupSeparatorMenuItem());
             // The name row hides in this mode, so the first header takes its
             // top margin.
-            const headerRow = this._makeDataRow(block.header);
+            const headerRow = makeDataRow(block.header);
             headerRow.label.style = NAME_STYLE_NORMAL;
             if (i === 0)
-                headerRow.style = this._dataRowStyle + ' margin-top: 6px;';
+                headerRow.style = DATA_ROW_STYLE + ' margin-top: 6px;';
             add(headerRow);
             // With two or more live slots the one-row-per-slot lines replace
             // the status line, whose joined text would only repeat them.
             if (!block.sessionRows)
-                add(this._makeDataRow(block.statusLine));
+                add(makeDataRow(block.statusLine));
             (block.sessionRows || []).forEach(text =>
-                add(this._makeDataRow(text)));
-            add(this._makeUnloadChip(block.model, block.unloadable));
+                add(makeDataRow(text)));
+            add(makeUnloadChip(block.model, block.unloadable,
+                this._unloading.has(block.model),
+                m => this._unloadModel(m)));
         });
         if (gap && this._blockItems.length) {
             const last = this._blockItems[this._blockItems.length - 1];
             last.style = (last.style || '') + ' margin-bottom: 6px;';
         }
-    }
-
-    // The wrapping row stays inert so only the chip highlights, and it never
-    // emits 'activate', so the menu stays open on click.
-    _makeUnloadChip(model, enabled) {
-        const { label: text, active } = unloadChip(model, enabled,
-            this._unloading.has(model));
-        const item = new PopupMenu.PopupBaseMenuItem(
-            { activate: false, can_focus: false, hover: false });
-        item.track_hover = false;
-        const chip = new St.BoxLayout({
-            style: active ? CHIP_STYLE : CHIP_DISABLED_STYLE,
-            reactive: active,
-            track_hover: active,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const label = new St.Label({
-            text,
-            x_expand: true,
-            y_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        label.clutter_text.x_expand = true;
-        label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-        if (!active)
-            label.style = CHIP_DISABLED_LABEL_STYLE;
-        chip.add_child(label);
-        if (active) {
-            const click = new Clutter.ClickAction({ enabled: true });
-            click.connect('clicked', () => this._unloadModel(model));
-            chip.add_action(click);
-            chip.connect('notify::hover', () => {
-                chip.style = chip.hover ? CHIP_HOVER_STYLE : CHIP_STYLE;
-            });
-        }
-        item.add_child(chip);
-        // Compact padding like the data rows; the theme's default would
-        // float the chip in extra vertical space.
-        item.style = this._dataRowStyle + ' margin-top: 3px;';
-        return item;
-    }
-
-    // A read-only, full-contrast, centered data row (name, status, and the
-    // parallel-session rows share this look). Two traps:
-    // - activate:false instead of the shell's reactive:false read-only
-    //   pattern: reactive:false makes St add :insensitive, and the theme
-    //   paints insensitive menu items muted.
-    // - Centering needs x_expand on the label and its internal ClutterText
-    //   plus x_align CENTER: the box layout only hands extra width to
-    //   expanding children.
-    _makeDataRow(text) {
-        const item = new PopupMenu.PopupMenuItem(text, this._readOnly);
-        item.track_hover = false;
-        item.style = this._dataRowStyle;
-        item.label.x_expand = true;
-        item.label.clutter_text.x_expand = true;
-        item.label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-        return item;
-    }
-
-    // A read-only, centered warning row (icon + label) for the route
-    // badges: the plaintext badge is static, the certificate badge's label
-    // is set per observation. Both gates share the look so the two rows
-    // cannot drift.
-    _makeWarningRow(text) {
-        const item = new PopupMenu.PopupBaseMenuItem(this._readOnly);
-        item.track_hover = false;
-        item.style = this._dataRowStyle
-            + ' margin-bottom: 6px; color: #cd9309;';
-        const badge = new St.BoxLayout({
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 4px;',
-        });
-        badge.add_child(new St.Icon({
-            icon_name: 'dialog-warning-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        const label = new St.Label({
-            text: text || '',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        badge.add_child(label);
-        item.add_child(badge);
-        return { item, label };
     }
 
     _iconFor(state) {
