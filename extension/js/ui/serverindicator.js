@@ -21,8 +21,6 @@ import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
     from '../io/route.js';
 import { ProxyRecordCache, TlsRecordCache } from '../io/observations.js';
-import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
-         shareStatusAsync, shareRun } from '../io/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
          nextStreamStatus, statusRows, touch, pollIntervalSec,
          PollGate } from '../state/pollstate.js';
@@ -34,6 +32,7 @@ import { logState } from '../state/logstate.js';
 import { applySlotSignal } from '../state/liveslots.js';
 import { pruneUnloading } from '../state/unloadstate.js';
 import { showTrustDialog } from './dialogs.js';
+import { SharingControl } from './sharingcontrol.js';
 import { makeDataRow, makeWarningRow, makeUnloadChip,
          DATA_ROW_STYLE } from './widgets.js';
 
@@ -53,16 +52,6 @@ const TRIGGER_MIN_INTERVAL_SEC = 1;
 // define no named colors to reference instead.
 const NAME_STYLE_NORMAL = 'font-weight: bold;';
 const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
-
-// PopupMenuBase closes the menu in an AFTER handler on a menu item's
-// 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
-// should remain visible in the open menu; normal rows keep their usual close.
-function connectStayOpen(item, activate) {
-    return item.connect('activate', () => {
-        item.stop_emission_by_name('activate');
-        activate();
-    });
-}
 
 // Center the dropdown on the orb; BoxPointer clamps it at screen edges.
 export function makeButton(label) {
@@ -101,19 +90,11 @@ export class ServerIndicator {
         // activity transitions, and the source for the unload model
         this._status = null;
         this._icons = {};
-        // Sharing control: the plan decides which rows exist, the
-        // state is the last status read, and the two timers are the slow 30 s
-        // refresh plus the ~2 s post-click refresh.
-        this._sharePlan = sharePlan(entry);
-        this._shareState = null;
-        this._sharePending = false;
-        this._shareRow = null;
-        this._shareStopRow = null;
-        this._shareStartRow = null;
-        this._shareTimerId = null;
-        this._shareRefreshId = null;
-        this._shareSwitchTimeoutId = null;
-        this._shareTargetState = null;
+        // Sharing control: the plan decides which rows exist, the state is
+        // the last status read, and the timers are the slow 30 s refresh
+        // plus the ~2 s post-click refresh.
+        this._sharing = new SharingControl(entry, this,
+            msg => this._log(msg), () => this._stopped);
         this._sep1 = null;
         this._sep2 = null;
         this._stopped = false;
@@ -230,29 +211,7 @@ export class ServerIndicator {
 
         // Sharing rows: a toggle row when the entry carries a status command
         // plus stop and start, otherwise up to two action rows.
-        if (this._sharePlan.kind === 'toggle') {
-            this._shareRow = new PopupMenu.PopupMenuItem(shareRowText(null));
-            this._shareRow.sensitive = false;
-            const shareId = connectStayOpen(this._shareRow,
-                () => this._shareToggled());
-            this._handlers.push([this._shareRow, shareId]);
-            menu.addMenuItem(this._shareRow);
-        } else if (this._sharePlan.kind === 'actions') {
-            if (this._sharePlan.stop) {
-                this._shareStopRow = new PopupMenu.PopupMenuItem('Block sharing');
-                const stopId = connectStayOpen(this._shareStopRow,
-                    () => this._shareRun('stop'));
-                this._handlers.push([this._shareStopRow, stopId]);
-                menu.addMenuItem(this._shareStopRow);
-            }
-            if (this._sharePlan.start) {
-                this._shareStartRow = new PopupMenu.PopupMenuItem('Allow sharing');
-                const startId = connectStayOpen(this._shareStartRow,
-                    () => this._shareRun('start'));
-                this._handlers.push([this._shareStartRow, startId]);
-                menu.addMenuItem(this._shareStartRow);
-            }
-        }
+        this._sharing.build(menu);
 
         // Unloading lives on the per-model chips, so the action group
         // keeps the route-level actions only.
@@ -292,16 +251,7 @@ export class ServerIndicator {
         // fired immediately so the rows fill in at once.
         this._retuneHeartbeat();
         this._pollOnce();
-        // The sharing status has its own timers: the initial fill
-        // plus a slow per-server 30 s read. It does not ride on the poll
-        // loop, so a server that is down still shows its sharing state.
-        if (this._sharePlan.kind === 'toggle') {
-            this._refreshShare();
-            this._shareTimerId = this._mgr.addTimeout(30, () => {
-                this._refreshShare();
-                return true;
-            });
-        }
+        this._sharing.start();
         // Repaint timer: ages the "last activity" text between polls without
         // a network round trip. Needed because the stream backstop poll can
         // be a minute wide while the rows still age every minute.
@@ -318,9 +268,7 @@ export class ServerIndicator {
     stop() {
         this._stopped = true;
         this._clearTimer('_heartbeatId');
-        this._clearTimer('_shareTimerId');
-        this._clearTimer('_shareRefreshId');
-        this._clearTimer('_shareSwitchTimeoutId');
+        this._sharing.stop();
         this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
@@ -340,6 +288,7 @@ export class ServerIndicator {
         for (const [item, id] of this._handlers)
             item.disconnect(id);
         this._handlers = [];
+        this._sharing.destroy();
         if (this._button) {
             const area = Main.panel.statusArea;
             if (area && area[this.statusKey] === this._button)
@@ -347,7 +296,6 @@ export class ServerIndicator {
             this._button.destroy();
             this._button = null;
         }
-        this._shareRow = this._shareStopRow = this._shareStartRow = null;
         this._open = this._settings = this._approveItem = null;
         this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
         this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
@@ -355,9 +303,6 @@ export class ServerIndicator {
         this._icons = {};
         this._menu = null;
         this._status = null;
-        this._shareState = null;
-        this._sharePlan = null;
-        this._shareTargetState = null;
     }
 
     // ---- plumbing --------------------------------------------------------
@@ -483,99 +428,6 @@ export class ServerIndicator {
             return;
         this._unloading = pruneUnloading(this._status?.models || [],
             this._unloading);
-    }
-
-    // ---- sharing control -------------------------------------------------
-
-    // Keep the label and sensitivity in sync, including while a toggle is
-    // waiting for its target state to appear.
-    _paintShareRow() {
-        if (!this._shareRow)
-            return;
-        this._shareRow.label.set_text(this._shareTargetState === null
-            ? shareRowText(this._shareState)
-            : this._shareTargetState === 'on'
-                ? 'Sharing: allowing...'
-                : 'Sharing: blocking...');
-        this._shareRow.sensitive = this._shareTargetState === null
-            && shareToggleAvailable(this._sharePlan, this._shareState);
-    }
-
-    _scheduleShareRefresh() {
-        if (this._shareRefreshId)
-            GLib.source_remove(this._shareRefreshId);
-        this._shareRefreshId = this._mgr.addTimeout(2, () => {
-            this._shareRefreshId = null;
-            this._refreshShare();
-            return false;
-        });
-    }
-
-    // The pending guard keeps the initial fill, the 30 s timer, and the
-    // post-click refresh from overlapping subprocess reads.
-    _refreshShare() {
-        if (this._stopped || this._sharePending ||
-                this._sharePlan.kind !== 'toggle')
-            return;
-        this._sharePending = true;
-        shareStatusAsync(this._entry, r => {
-            this._sharePending = false;
-            if (this._stopped)
-                return;
-            const state = r ? r.state : null;
-            this._shareState = state;
-            if (this._shareTargetState !== null) {
-                if (state === this._shareTargetState) {
-                    this._shareTargetState = null;
-                    if (this._shareSwitchTimeoutId) {
-                        GLib.source_remove(this._shareSwitchTimeoutId);
-                        this._shareSwitchTimeoutId = null;
-                    }
-                    if (this._shareRefreshId) {
-                        GLib.source_remove(this._shareRefreshId);
-                        this._shareRefreshId = null;
-                    }
-                } else if (!this._shareRefreshId) {
-                    // The command has not taken effect yet. Keep the row
-                    // disabled and try again, rather than allowing a second
-                    // click to launch the same command twice.
-                    this._scheduleShareRefresh();
-                }
-            }
-            this._paintShareRow();
-        });
-    }
-
-    // Keep the toggle insensitive until the status command confirms the new
-    // state, or for at most 20 s if the command fails or status stays stale.
-    _shareToggled() {
-        if (this._shareTargetState !== null)
-            return;
-        const action = shareClickAction(this._shareState);
-        if (!action || !this._shareRun(action))
-            return;
-        this._shareTargetState = action === 'stop' ? 'off' : 'on';
-        this._paintShareRow();
-        this._scheduleShareRefresh();
-        this._shareSwitchTimeoutId = this._mgr.addTimeout(20, () => {
-            this._shareSwitchTimeoutId = null;
-            this._shareTargetState = null;
-            if (this._shareRefreshId) {
-                GLib.source_remove(this._shareRefreshId);
-                this._shareRefreshId = null;
-            }
-            if (!this._stopped)
-                this._paintShareRow();
-            return false;
-        });
-    }
-
-    // Run the entry's stop or start command through the manager's spawn.
-    // shareRun parses the command line (expanding a leading ~) and reports
-    // whether anything was actually run.
-    _shareRun(which) {
-        return shareRun(this._entry, which,
-            (cmd, args) => this._mgr.spawn(cmd, args));
     }
 
     // ---- polling ---------------------------------------------------------
