@@ -29,7 +29,8 @@ import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
          nextStreamStatus, statusRows, touch, pollIntervalSec,
          PollGate } from './js/pollstate.js';
-import { inflightUpdate, ModelStatusTracker } from './js/streamstate.js';
+import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
+    from './js/streamstate.js';
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
 import { logState } from './js/logstate.js';
@@ -81,6 +82,7 @@ class ServerIndicator {
         // its snapshots apply directly, and polls reconcile what they miss.
         this._stream = null;
         this._streamDisabled = false;
+        this._modelStatusShapeOk = true;
         this._snapshots = new ModelStatusTracker();
         this._inflightIds = new Set();
         this._repaintId = null;
@@ -693,7 +695,7 @@ class ServerIndicator {
         if (this._stopped || this._blocked)
             return;
         const streamOk = Boolean(this._stream) && !this._streamDisabled
-            && this._stream.healthy;
+            && this._stream.healthy && this._modelStatusShapeOk;
         const interval = pollIntervalSec(
             Boolean(this._status && this._status.busy), streamOk,
             this._failStreak, this._mgr.pollSeconds,
@@ -1112,6 +1114,9 @@ class ServerIndicator {
         if (this._stopped)
             return;
         if (type === 'modelStatus') {
+            this._noteModelStatusShape(modelStatusShapeOk(data));
+            if (!this._modelStatusShapeOk)
+                return;
             const info = this._snapshots.accept(data);
             if (info)
                 this._applyStream(info);
@@ -1130,6 +1135,22 @@ class ServerIndicator {
             }
             this._triggerPoll();
         }
+    }
+
+    // Remember whether modelStatus payloads are still arrays. The first
+    // non-array drops the slow poll backstop and polls at once, so a shape
+    // change is not stuck behind the 60 s timer. An array restores the
+    // backstop; the snapshot that follows applies on its own.
+    _noteModelStatusShape(ok) {
+        if (this._modelStatusShapeOk === ok)
+            return;
+        this._modelStatusShapeOk = ok;
+        this._retuneHeartbeat();
+        if (ok)
+            return;
+        log(`llama-swap-indicator: ${displayName(this._entry)}: `
+            + 'modelStatus payload is not an array; polling at the configured interval');
+        this._triggerPoll();
     }
 
     // An API key changed in the prefs process (the manager dropped the

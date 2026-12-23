@@ -9,7 +9,8 @@
 // tools/run-tests.sh is the hard watchdog,
 // as everywhere else (this gjs build has no in-process exit).
 import { splitSse, parseEnvelope, modelStatusInfo, modelStatusSignature,
-         ModelStatusTracker, backoffMs, inflightUpdate } from '../extension/js/streamstate.js';
+         modelStatusShapeOk, ModelStatusTracker, backoffMs, inflightUpdate }
+    from '../extension/js/streamstate.js';
 import { runningInfo } from '../extension/js/pollstate.js';
 
 let failures = 0;
@@ -175,6 +176,13 @@ async function main() {
     check('non-array -> null', modelStatusInfo(null) === null
         && modelStatusInfo('junk') === null
         && modelStatusInfo({ operation: 'snapshot' }) === null);
+    check('array keeps the poll backstop',
+        modelStatusShapeOk([]) === true
+        && modelStatusShapeOk(env.data) === true);
+    check('non-array drops the poll backstop',
+        modelStatusShapeOk(null) === false
+        && modelStatusShapeOk('junk') === false
+        && modelStatusShapeOk({ models: [] }) === false);
     check('entries without id do not throw',
         modelStatusInfo([null, 42, { state: 'ready' }]).kind === 'ready');
 

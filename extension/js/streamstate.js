@@ -58,6 +58,11 @@ export function parseEnvelope(dataText) {
     return { type: env.type, data };
 }
 
+// An empty array is a real snapshot. Anything else this panel does not read.
+export function modelStatusShapeOk(data) {
+    return Array.isArray(data);
+}
+
 // The modelStatus snapshot to { kind, model }, or null for a non-array
 // payload: malformed data must not read as an authoritative idle. Peer
 // entries are not local processes. The displayed model is the first
