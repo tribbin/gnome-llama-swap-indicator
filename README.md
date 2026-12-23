@@ -36,6 +36,10 @@ a newer release.
 The sharing integration is optional and runs your own scripts
 to cover your needs.
 
+Allow and block commands run to completion: the extension never
+kills them and ignores their exit codes. Every click runs the command
+again, so keep scripts idempotent.
+
 | Command | Expected return |
 | --- | --- |
 | allow | *nothing; its output is ignored* |
