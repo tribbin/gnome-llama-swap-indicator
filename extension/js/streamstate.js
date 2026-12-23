@@ -63,16 +63,14 @@ export function modelStatusShapeOk(data) {
     return Array.isArray(data);
 }
 
-// The modelStatus snapshot to { kind, model }, or null for a non-array
-// payload: malformed data must not read as an authoritative idle. Peer
-// entries are not local processes. The displayed model is the first
-// active one in sorted model-ID order, the entry /running lists first:
-// starting is loading, stopping is unloading, ready is ready, none is
-// idle.
+// The modelStatus snapshot to { kind: 'idle' } or { kind: 'models', models },
+// or null for a non-array payload, which must not read as an authoritative
+// idle. Every active model is kept, sorted by ID, so a ready model cannot
+// hide a starting or stopping one; peers are not local processes.
 export function modelStatusInfo(models) {
     if (!Array.isArray(models))
         return null;
-    let best = null;
+    const active = [];
     for (const m of models) {
         if (!m || typeof m !== 'object' || m.peerID)
             continue;
@@ -86,12 +84,12 @@ export function modelStatusInfo(models) {
         if (!kind)
             continue;
         const id = typeof m.id === 'string' ? m.id : '';
-        if (!best || id < best.id)
-            best = { id, kind };
+        active.push({ model: id, kind });
     }
-    if (!best)
+    if (!active.length)
         return { kind: 'idle' };
-    return { kind: best.kind, model: best.id };
+    active.sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+    return { kind: 'models', models: active };
 }
 
 // A stable signature of the local model IDs and states, for deduping

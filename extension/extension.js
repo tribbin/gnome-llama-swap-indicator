@@ -34,6 +34,7 @@ import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
 import { logState } from './js/logstate.js';
+import { unloadChip, pruneUnloading } from './js/unloadstate.js';
 
 const NAME = 'llama-swap-indicator';
 
@@ -50,6 +51,21 @@ const TRIGGER_MIN_INTERVAL_SEC = 1;
 // insensitive text color, so it reads as dimmed on light and dark alike.
 const NAME_STYLE_NORMAL = 'font-weight: bold;';
 const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
+
+// The per-model Unload chip: a self-highlighting pill (the theme's row
+// highlight would light the whole row); the translucent gray adapts to theme.
+const CHIP_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
+    + ' background-color: rgba(128, 128, 128, 0.2);'
+    + ' border: 1px solid rgba(128, 128, 128, 0.45);';
+const CHIP_HOVER_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
+    + ' background-color: rgba(128, 128, 128, 0.38);'
+    + ' border: 1px solid rgba(128, 128, 128, 0.6);';
+// Loading and unloading show the chip disabled rather than absent, so the
+// block keeps one shape and the menu does not jump when the model is ready.
+const CHIP_DISABLED_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
+    + ' background-color: rgba(128, 128, 128, 0.1);'
+    + ' border: 1px solid rgba(128, 128, 128, 0.25);';
+const CHIP_DISABLED_LABEL_STYLE = 'color: #9a9996;';
 
 // PopupMenuBase closes the menu in an AFTER handler on a menu item's
 // 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
@@ -86,14 +102,17 @@ class ServerIndicator {
         this._snapshots = new ModelStatusTracker();
         this._inflightIds = new Set();
         this._repaintId = null;
-        this._logStream = null;
-        this._logModel = null;
+        // One log stream per ready model, keyed by model id: a missing or
+        // rejected log connection for one model must not disable another's.
+        this._logStreams = new Map();
         // Per-slot live signals (parallel sessions are parallel slots):
-        // slot id -> { model, phase, progress, rate, at }. Cleared on model
-        // change and when the server goes idle.
+        // "model|slot id" -> { model, phase, progress, rate, at }. The model
+        // is part of the key because two models can each have a slot 0.
+        // Cleared when no model is busy.
         this._liveSlots = new Map();
-        // The menu rows for parallel sessions, managed by _syncSessionRows.
-        this._sessionItems = [];
+        // The menu rows for the running models (one group per model, the
+        // single-model case included), managed by _syncBlockRows.
+        this._blockItems = [];
         // the last derived status (pollstate.js): prev for the next poll's
         // activity transitions, and the source for the unload model
         this._status = null;
@@ -116,11 +135,14 @@ class ServerIndicator {
         this._shareTargetState = null;
         this._sep1 = null;
         this._sep2 = null;
-        this._unloadId = null;
         this._openId = null;
         this._settingsId = null;
         this._stopped = false;
+        // _unloadPending serializes the unload POSTs (the shared session's
+        // timeout swap is only race-free with one in flight); _unloading marks
+        // the models whose chip reads "Unloading ..." until the server drops them.
         this._unloadPending = false;
+        this._unloading = new Set();
         this._sig = null;
         // Trusted-route gate state: _blocked is the rendered state (the
         // decision itself is re-resolved per poll, never cached);
@@ -250,11 +272,9 @@ class ServerIndicator {
             }
         }
 
-        this._unload = new PopupMenu.PopupMenuItem('Unload model');
-        this._unload.sensitive = false;
-        this._unloadId = connectStayOpen(this._unload,
-            () => this._unloadClicked());
-        menu.addMenuItem(this._unload);
+        // No "Unload model" row here any more: unloading lives on the
+        // per-model chips, and the action group keeps the route-level
+        // actions only.
 
         this._open = new PopupMenu.PopupMenuItem('Open Web UI');
         this._openId = this._open.connect('activate', () => {
@@ -341,7 +361,7 @@ class ServerIndicator {
             this._stream.stop();
             this._stream = null;
         }
-        this._stopLog();
+        this._stopLogs();
     }
 
     // Disconnect handlers before the panel button goes. The menu rows are
@@ -358,8 +378,6 @@ class ServerIndicator {
             this._shareStopRow.disconnect(this._shareStopId);
         if (this._shareStartRow && this._shareStartId)
             this._shareStartRow.disconnect(this._shareStartId);
-        if (this._unload && this._unloadId)
-            this._unload.disconnect(this._unloadId);
         if (this._open && this._openId)
             this._open.disconnect(this._openId);
         if (this._settings && this._settingsId)
@@ -375,8 +393,8 @@ class ServerIndicator {
         }
         this._shareRow = this._shareStopRow = this._shareStartRow = null;
         this._shareId = this._shareStopId = this._shareStartId = null;
-        this._unload = this._open = this._settings = this._approveItem = null;
-        this._unloadId = this._openId = this._settingsId = this._approveId = null;
+        this._open = this._settings = this._approveItem = null;
+        this._openId = this._settingsId = this._approveId = null;
         this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
         this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
         this._icon = null;
@@ -416,34 +434,34 @@ class ServerIndicator {
             });
     }
 
-    _unloadClicked() {
-        // Unload only makes sense against a ready model; the status object
-        // is the single source for that (a separate cached model name would
-        // survive non-ready polls and go stale).
-        const status = this._status;
-        if (!status || status.kind !== 'ready' || !status.model ||
-                this._unloadPending)
+    // Unload one model by id from its chip. The chip reads "Unloading ..."
+    // from the click until the server drops the model, the sharing toggle's
+    // pending-then-confirm pattern applied per model.
+    _unloadModel(model) {
+        if (!model || this._unloadPending)
             return;
+        this._unloading.add(model);
+        this._render();
         const url = `${this._serverUrl}/api/models/unload/` +
-            encodeURIComponent(status.model);
+            encodeURIComponent(model);
         this._unloadPending = true;
         // Give the async keyring read a longer window (5 s) than the 2 s
         // poll timeout; the re-entry guard above blocks a racing second click.
         getKey(this._entry.keySlot, key => {
             if (this._stopped) {
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             // The gate applies to the unload POST like every other send: a
             // blocked entry gets no traffic and keeps the blocked state.
             const req = openRequest('POST', url, key, this._mgr.trustedHosts);
             if (this._refuseRoute(req.blocked)) {
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             if (!req.message) {
                 // unparseable server url; nothing sane to send
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             const msg = req.message;
@@ -454,23 +472,47 @@ class ServerIndicator {
                     this._unloadPending = false;
                     // stop() can drop the session before this lands; only
                     // touch it while one is around
+                    let ok = true;
                     if (this._session) {
                         this._session.timeout = prev;
                         try {
                             this._session.send_and_read_finish(result);
+                            if (msg.get_status() < 200
+                                    || msg.get_status() >= 300)
+                                ok = false;
                         } catch (e) {
+                            ok = false;
                             logError(e, 'llama-swap-indicator unload');
                         }
                     }
+                    // Put the chip back if the unload did not take; a
+                    // successful one is confirmed by the model leaving.
+                    if (!ok)
+                        this._abortUnload(model);
                     if (!this._stopped)
-                        // Re-poll shortly after the unload so the rows
-                        // reflect it.
+                        // Re-poll so the rows reflect the unload.
                         this._mgr.addTimeout(1, () => {
                             this._pollOnce();
                             return false;
                         });
                 });
         });
+    }
+
+    // Clear a pending unload that could not be sent or did not take, so its
+    // chip returns to "Unload <model>" and the user can retry.
+    _abortUnload(model) {
+        this._unloadPending = false;
+        this._unloading.delete(model);
+        if (!this._stopped)
+            this._render();
+    }
+
+    _pruneUnloading() {
+        if (!this._unloading.size)
+            return;
+        this._unloading = pruneUnloading(this._status?.models || [],
+            this._unloading);
     }
 
     // ---- sharing control -------------------------------------------------
@@ -640,50 +682,69 @@ class ServerIndicator {
                 // A 2xx body decides; an unparseable body reads as idle, as
                 // it always has.
                 let info = runningInfo(body) || { kind: 'idle' };
-                if (info.kind !== 'ready') {
+                if (info.kind !== 'models') {
                     // No model runs, so the server reports no proxy: drop
                     // any recorded untrusted proxy host for this entry.
                     this._syncProxyRecord(null);
                     this._apply(info);
                     return;
                 }
-                // The proxy fallback below would carry the key, so the gate
-                // applies to the reported proxy host too: a server-controlled
-                // proxy must not receive the key on an untrusted plaintext
-                // route.
-                const proxyHost = hostFromUrl(info.proxy);
-                const proxyBlocked = Boolean(key) && blockDecision(
-                    info.proxy, true, this._mgr.trustedHosts).blocked;
-                this._syncProxyRecord(proxyBlocked ? proxyHost : null);
-                // ready: fetch backend metrics through the proxy's /upstream
-                // route (any client with a valid key); fall back to the direct
-                // backend port, which only works on the server box.
-                const metricsUrl = url + '/upstream/' +
-                    info.model.split('/').map(encodeURIComponent).join('/') +
-                    '/metrics';
-                this._httpGet(metricsUrl, key, (err2, text) => {
+                // The proxy fallback carries the key, so the gate applies to
+                // every reported proxy host; the observation cache holds one
+                // host, so the first blocked one in sorted order stands in.
+                const proxyBlockedFor = m => Boolean(key) && blockDecision(
+                    m.proxy, true, this._mgr.trustedHosts).blocked;
+                const blockedHost = info.models
+                    .filter(m => m.kind === 'ready' && proxyBlockedFor(m))
+                    .map(m => hostFromUrl(m.proxy))[0] || null;
+                this._syncProxyRecord(blockedHost);
+                // Fetch metrics for ready models through the proxy's /upstream
+                // route, falling back to the direct backend port. Loading and
+                // unloading models have no proxy yet.
+                const readyModels = info.models.filter(m => m.kind === 'ready');
+                if (!readyModels.length) {
+                    this._apply(info);
+                    return;
+                }
+                let pending = readyModels.length;
+                const allDone = () => {
+                    if (--pending > 0)
+                        return;
                     if (this._stopped || !this._pollGate.current(gen))
                         return;
-                    if (!err2 && typeof text === 'string') {
-                        info.metrics = metricsInfo(text);
-                        this._apply(info);
-                        return;
-                    }
-                    if (proxyBlocked) {
-                        // The fallback would send the key to an untrusted
-                        // plaintext host: skip it, metrics stay null.
-                        info.metrics = null;
-                        this._apply(info);
-                        return;
-                    }
-                    this._httpGet(info.proxy + '/metrics', key, (err3, text3) => {
+                    this._apply(info);
+                };
+                for (const m of readyModels) {
+                    const proxyBlocked = proxyBlockedFor(m);
+                    const metricsUrl = url + '/upstream/' +
+                        m.model.split('/').map(encodeURIComponent).join('/') +
+                        '/metrics';
+                    this._httpGet(metricsUrl, key, (err2, text) => {
                         if (this._stopped || !this._pollGate.current(gen))
                             return;
-                        info.metrics = (!err3 && typeof text3 === 'string')
-                            ? metricsInfo(text3) : null;
-                        this._apply(info);
+                        if (!err2 && typeof text === 'string') {
+                            m.metrics = metricsInfo(text);
+                            allDone();
+                            return;
+                        }
+                        if (proxyBlocked) {
+                            // The fallback would send the key to an untrusted
+                            // plaintext host: skip it, metrics stay null.
+                            m.metrics = null;
+                            allDone();
+                            return;
+                        }
+                        this._httpGet(m.proxy + '/metrics', key,
+                            (err3, text3) => {
+                                if (this._stopped
+                                        || !this._pollGate.current(gen))
+                                    return;
+                                m.metrics = (!err3 && typeof text3 === 'string')
+                                    ? metricsInfo(text3) : null;
+                                allDone();
+                            });
                     });
-                });
+                }
             });
         });
     }
@@ -696,10 +757,11 @@ class ServerIndicator {
             return;
         const streamOk = Boolean(this._stream) && !this._streamDisabled
             && this._stream.healthy && this._modelStatusShapeOk;
+        const models = (this._status && this._status.models) || [];
         const interval = pollIntervalSec(
-            Boolean(this._status && this._status.busy), streamOk,
+            models.some(m => m.busy), streamOk,
             this._failStreak, this._mgr.pollSeconds,
-            Boolean(this._status && this._status.kind === 'unloading'));
+            models.some(m => m.kind === 'unloading'));
         if (interval === this._heartbeatInterval)
             return;
         this._heartbeatInterval = interval;
@@ -832,16 +894,18 @@ class ServerIndicator {
             this._stream.stop();
             this._stream = null;
         }
-        this._stopLog();
+        this._stopLogs();
         // A blocked server reports nothing: drop any recorded proxy host.
         this._syncProxyRecord(null);
         this._status = null;
         // The approval notice takes the status row's place and replaces the
-        // session and warning rows; the name and action rows stay, and
-        // Unload stays insensitive on its own (it needs a ready status,
-        // which a blocked server never reaches). The name goes gray: the
-        // entry is set aside until approved.
-        this._syncSessionRows([]);
+        // block and warning rows; the name and action rows stay. The name
+        // goes gray: the entry is set aside until approved.
+        this._syncBlockRows([]);
+        // The multi-model render hides the name row; the blocked state
+        // needs it back, naming the server the approval is about.
+        this._nameItem.actor.visible = true;
+        this._nameItem.label.set_text(displayName(this._entry));
         this._nameItem.label.style = NAME_STYLE_BLOCKED;
         this._statusItem.label.set_text(notice
             || 'This unencrypted network route needs your approval.');
@@ -1030,9 +1094,10 @@ class ServerIndicator {
         if (this._stopped || this._blocked)
             return;
         this._status = nextStatus(this._status, info, Date.now() / 1000);
-        if (!this._status.busy)
+        if (!this._status.models.some(m => m.busy))
             this._liveSlots.clear();
         this._syncLog();
+        this._pruneUnloading();
         this._render();
         this._retuneHeartbeat();
     }
@@ -1048,9 +1113,10 @@ class ServerIndicator {
         this._pollGate.invalidate();
         this._status = nextStreamStatus(this._status, info,
             Date.now() / 1000);
-        if (!this._status.busy)
+        if (!this._status.models.some(m => m.busy))
             this._liveSlots.clear();
         this._syncLog();
+        this._pruneUnloading();
         this._render();
         this._retuneHeartbeat();
         this._pollOnce();
@@ -1157,16 +1223,15 @@ class ServerIndicator {
     // keyring cache first): poll at once so the new key is picked up without
     // waiting for the next scheduled poll.
     keyChanged() {
-        this._stopLog();
+        this._stopLogs();
         this._syncLog();
         this._pollOnce();
     }
 
-    _stopLog() {
-        if (this._logStream)
-            this._logStream.stop();
-        this._logStream = null;
-        this._logModel = null;
+    _stopLogs() {
+        for (const stream of this._logStreams.values())
+            stream.stop();
+        this._logStreams.clear();
         this._liveSlots.clear();
     }
 
@@ -1174,43 +1239,54 @@ class ServerIndicator {
         // The log stream is an outbound route: never open one while the
         // gate blocks this entry (a late _apply could otherwise reach it).
         if (this._blocked) {
-            this._stopLog();
+            this._stopLogs();
             return;
         }
-        const model = this._status?.kind === 'ready' ? this._status.model : null;
-        if (model === this._logModel)
-            return;
-        this._stopLog();
-        if (!model)
-            return;
-        this._logModel = model;
-        // ?no-history avoids the endpoint's buffered log replay. A timed
-        // ignore window lost real prefill updates near connection startup.
-        const url = `${this._serverUrl}/logs/stream/` +
-            model.split('/').map(encodeURIComponent).join('/') + '?no-history';
-        this._logStream = new LogStream(url, {
-            getKey: cb => getKey(this._entry.keySlot, cb),
-            addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
-            onLine: line => this._onLogLine(line),
-            trustedHosts: this._mgr.trustedHosts,
-            onBlocked: why => this._refuseRoute(why),
-        });
-        this._logStream.start();
+        const ready = new Set(((this._status && this._status.models) || [])
+            .filter(m => m.kind === 'ready' && m.model)
+            .map(m => m.model));
+        for (const [model, stream] of [...this._logStreams]) {
+            if (!ready.has(model)) {
+                stream.stop();
+                this._logStreams.delete(model);
+            }
+        }
+        for (const model of ready) {
+            if (this._logStreams.has(model))
+                continue;
+            // ?no-history avoids the endpoint's buffered log replay. A timed
+            // ignore window lost real prefill updates near connection startup.
+            const url = `${this._serverUrl}/logs/stream/` +
+                model.split('/').map(encodeURIComponent).join('/') + '?no-history';
+            const stream = new LogStream(url, {
+                getKey: cb => getKey(this._entry.keySlot, cb),
+                addTimeout: (sec, cb) => this._mgr.addTimeout(sec, cb),
+                onLine: line => this._onLogLine(model, line),
+                trustedHosts: this._mgr.trustedHosts,
+                onBlocked: why => this._refuseRoute(why),
+            });
+            this._logStreams.set(model, stream);
+            stream.start();
+        }
     }
 
-    _onLogLine(line) {
-        if (this._stopped || this._blocked || !this._status || !this._status.busy)
+    _onLogLine(model, line) {
+        if (this._stopped || this._blocked || !this._status)
+            return;
+        // Live state belongs to a busy model only; idle ones are dropped.
+        const m = this._status.models.find(x => x.model === model);
+        if (!m || !m.busy)
             return;
         const signal = logState(line);
         if (!signal)
             return;
         const now = Date.now() / 1000;
-        const key = signal.id;
+        const key = `${model}|${signal.id}`;
         if (signal.end) {
             this._liveSlots.delete(key);
         } else if (signal.start) {
             // The slot took a new task: its progress starts from zero.
-            this._liveSlots.set(key, { model: this._logModel,
+            this._liveSlots.set(key, { model,
                 phase: 'prefill', progress: null, rate: null, at: now });
         } else {
             const prev = this._liveSlots.get(key);
@@ -1220,7 +1296,7 @@ class ServerIndicator {
                 && prev && prev.phase === 'generating')
                 return;
             this._liveSlots.set(key, {
-                model: this._logModel,
+                model,
                 phase: signal.phase,
                 progress: signal.phase === 'prefill' ? signal.progress : null,
                 rate: signal.phase === 'generating'
@@ -1253,14 +1329,108 @@ class ServerIndicator {
         // Serialize the whole rows object: every field, present and future,
         // participates in the skip, so a new field cannot silently fail to
         // redraw. The rows are plain data; serialization is deterministic.
-        const sig = JSON.stringify(rows);
+        // The pending-unload set joins the signature because it changes how
+        // a chip renders without any change to the rows themselves.
+        const sig = JSON.stringify(rows)
+            + '|' + [...this._unloading].sort().join(',');
         if (sig === this._sig)
             return;
         this._sig = sig;
+        if (rows.blocks) {
+            // Every block header reads "Name: model", so the separate
+            // server-name row hides.
+            this._nameItem.actor.visible = false;
+            this._syncBlockRows(rows.blocks);
+            this._statusItem.actor.visible = false;
+            return;
+        }
+        this._nameItem.actor.visible = true;
         this._nameItem.label.set_text(rows.nameLine);
+        this._syncBlockRows([]);
+        this._statusItem.actor.visible = true;
         this._statusItem.label.set_text(rows.statusLine);
-        this._syncSessionRows(rows.sessionRows);
-        this._unload.sensitive = rows.unloadable;
+    }
+
+    // Rebuilt wholesale on every change; the rows signature in _rows keeps
+    // that rare.
+    _syncBlockRows(blocks) {
+        const want = blocks || [];
+        while (this._blockItems.length > 0)
+            this._blockItems.pop().destroy();
+        if (!want.length)
+            return;
+        // The gap the (hidden) status row would have carried, on the last
+        // row of the last block; same rule _syncTlsBadge applies.
+        const gap = !this._warningItem
+            && !(this._tlsWarnItem && this._tlsWarnItem.actor.visible);
+        let pos = 1;
+        const add = item => {
+            this._blockItems.push(item);
+            this._menu.addMenuItem(item, pos++);
+        };
+        want.forEach((block, i) => {
+            if (i > 0)
+                add(new PopupMenu.PopupSeparatorMenuItem());
+            // The name row hides in this mode, so the first header takes its
+            // top margin.
+            const headerRow = this._makeDataRow(block.header);
+            headerRow.label.style = NAME_STYLE_NORMAL;
+            if (i === 0)
+                headerRow.style = this._dataRowStyle + ' margin-top: 6px;';
+            add(headerRow);
+            // With two or more live slots the one-row-per-slot lines replace
+            // the status line, whose joined text would only repeat them.
+            if (!block.sessionRows)
+                add(this._makeDataRow(block.statusLine));
+            (block.sessionRows || []).forEach(text =>
+                add(this._makeDataRow(text)));
+            add(this._makeUnloadChip(block.model, block.unloadable));
+        });
+        if (gap && this._blockItems.length) {
+            const last = this._blockItems[this._blockItems.length - 1];
+            last.style = (last.style || '') + ' margin-bottom: 6px;';
+        }
+    }
+
+    // The wrapping row stays inert so only the chip highlights, and it never
+    // emits 'activate', so the menu stays open on click.
+    _makeUnloadChip(model, enabled) {
+        const { label: text, active } = unloadChip(model, enabled,
+            this._unloading.has(model));
+        const item = new PopupMenu.PopupBaseMenuItem(
+            { activate: false, can_focus: false, hover: false });
+        item.track_hover = false;
+        const chip = new St.BoxLayout({
+            style: active ? CHIP_STYLE : CHIP_DISABLED_STYLE,
+            reactive: active,
+            track_hover: active,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const label = new St.Label({
+            text,
+            x_expand: true,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        label.clutter_text.x_expand = true;
+        label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
+        if (!active)
+            label.style = CHIP_DISABLED_LABEL_STYLE;
+        chip.add_child(label);
+        if (active) {
+            const click = new Clutter.ClickAction({ enabled: true });
+            click.connect('clicked', () => this._unloadModel(model));
+            chip.add_action(click);
+            chip.connect('notify::hover', () => {
+                chip.style = chip.hover ? CHIP_HOVER_STYLE : CHIP_STYLE;
+            });
+        }
+        item.add_child(chip);
+        // Compact padding like the data rows; the theme's default would
+        // float the chip in extra vertical space.
+        item.style = this._dataRowStyle + ' margin-top: 3px;';
+        return item;
     }
 
     // A read-only, full-contrast, centered data row (name, status, and the
@@ -1307,32 +1477,6 @@ class ServerIndicator {
         badge.add_child(label);
         item.add_child(badge);
         return { item, label };
-    }
-
-    // One row per parallel session below the status row, ahead of the
-    // optional warning. The status row is hidden while they are shown
-    // (its joined text serves the tooltip only).
-    // Positions verified against the gnome-48.7 popupMenu.js source.
-    _syncSessionRows(list) {
-        const want = list || [];
-        while (this._sessionItems.length > want.length)
-            this._sessionItems.pop().destroy();
-        want.forEach((text, i) => {
-            const item = this._sessionItems[i];
-            if (item) {
-                item.label.set_text(text);
-            } else {
-                const fresh = this._makeDataRow(text);
-                this._sessionItems.push(fresh);
-                this._menu.addMenuItem(fresh, 2 + i);
-            }
-        });
-        this._statusItem.actor.visible = want.length === 0;
-        this._sessionItems.forEach((item, i) => {
-            item.style = this._dataRowStyle + (!this._warningItem
-                && i === want.length - 1
-                ? ' margin-bottom: 6px;' : '');
-        });
     }
 
     _iconFor(state) {
