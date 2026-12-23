@@ -20,10 +20,7 @@ export default class LlamaSwapIndicator extends Extension {
         this._indicators = [];
         this._configureButton = null;
         this._configureKey = null;
-        this._configureAddId = null;
-        this._configureSetId = null;
-        this._configureAddServer = null;
-        this._configureSettings = null;
+        this._handlers = [];
         this._rebuildId = 0;
         this._keyRefreshId = 0;
         // read once before subscribing so any lazy migration write does not
@@ -127,6 +124,10 @@ export default class LlamaSwapIndicator extends Extension {
         }
     }
 
+    _on(item, signal, cb) {
+        this._handlers.push([item, item.connect(signal, cb)]);
+    }
+
     // The fallback icon shown when no server is enabled: a way back into the
     // prefs from the panel so the tool always recovers itself.
     _buildConfigureButton() {
@@ -136,32 +137,23 @@ export default class LlamaSwapIndicator extends Extension {
 
         const menu = button.menu;
         const addServer = new PopupMenu.PopupMenuItem('Add server\u2026');
-        this._configureAddId = addServer.connect('activate',
-            () => this.openPreferences());
+        this._on(addServer, 'activate', () => this.openPreferences());
         menu.addMenuItem(addServer);
         const settings = new PopupMenu.PopupMenuItem('Settings');
-        this._configureSetId = settings.connect('activate',
-            () => this.openPreferences());
+        this._on(settings, 'activate', () => this.openPreferences());
         menu.addMenuItem(settings);
 
         this._configureKey = `${NAME}:configure`;
         Main.panel.addToStatusArea(this._configureKey, button, 1, 'right');
         this._configureButton = button;
-        this._configureAddServer = addServer;
-        this._configureSettings = settings;
     }
 
     // Disconnect the row handlers, then remove the button. The rows
     // are children of that button and go with it.
     _destroyConfigureButton() {
-        if (this._configureAddServer && this._configureAddId)
-            this._configureAddServer.disconnect(this._configureAddId);
-        if (this._configureSettings && this._configureSetId)
-            this._configureSettings.disconnect(this._configureSetId);
-        this._configureAddServer = null;
-        this._configureAddId = null;
-        this._configureSettings = null;
-        this._configureSetId = null;
+        for (const [item, id] of this._handlers)
+            item.disconnect(id);
+        this._handlers = [];
         if (this._configureButton) {
             const area = Main.panel.statusArea;
             if (this._configureKey && area &&
