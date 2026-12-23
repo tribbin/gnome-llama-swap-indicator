@@ -10,7 +10,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { readConfig, onChange, dispose as disposeConfig } from './js/io/config.js';
 import { invalidate } from './js/io/keyring.js';
-import { ServerIndicator, NAME, makeButton } from './js/ui/serverindicator.js';
+import { ServerIndicator, NAME } from './js/ui/serverindicator.js';
+import { makeButton } from './js/ui/widgets.js';
 
 export default class LlamaSwapIndicator extends Extension {
     enable() {

@@ -1,11 +1,20 @@
-// Menu row and chip widgets for the server indicator: the read-only data
-// rows, the route-badge warning rows, and the per-model Unload chip.
-// Shell widgets at runtime, so like the UI module the gjs harness cannot
-// load this and tests must not import it.
+// The panel button and the menu row and chip widgets for the server
+// indicator: the read-only data rows, the route-badge warning rows, and
+// the per-model Unload chip. Shell widgets at runtime, so like the UI
+// module the gjs harness cannot load this and tests must not import it.
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { unloadChip } from '../state/unloadstate.js';
+
+// Center the dropdown on the orb; BoxPointer clamps it at screen edges.
+export function makeButton(label) {
+    const button = new PanelMenu.Button(0.5, label, false);
+    const icon = new St.Icon({ icon_size: 16 });
+    button.add_child(icon);
+    return { button, icon };
+}
 
 // The data-row base style; callers compose margins on top of it.
 export const DATA_ROW_STYLE = 'padding-top: 2px; padding-bottom: 2px;';
