@@ -21,7 +21,11 @@ archive="$output_dir/llama-swap-indicator${version:+-$version}.zip"
 # zip updates existing archives, so remove an earlier build before excluding
 # the compiled schema. Otherwise it could survive as a stale archive member.
 rm -f "$archive"
-(cd "$root/extension" && zip -qr "$archive" . -x 'schemas/gschemas.compiled')
+# The license lives at the repository root, not in extension/. The package
+# copy excludes any LICENSE there, and the one root-level archive entry is
+# added from the root file, so no second canonical copy can ship or drift.
+(cd "$root/extension" && zip -qr "$archive" . -x 'schemas/gschemas.compiled' -x LICENSE)
+(cd "$root" && zip -q "$archive" LICENSE)
 
 if unzip -Z1 "$archive" | grep -q '^schemas/gschemas.compiled$'; then
     echo "compiled schema unexpectedly included in $archive" >&2
@@ -29,6 +33,15 @@ if unzip -Z1 "$archive" | grep -q '^schemas/gschemas.compiled$'; then
 fi
 if ! unzip -Z1 "$archive" | grep -q '^schemas/org.gnome.shell.extensions.llama-swap-indicator.gschema.xml$'; then
     echo "schema XML missing from $archive" >&2
+    exit 1
+fi
+license_count=$(unzip -Z1 "$archive" | grep -cx '^LICENSE$' || true)
+if [ "$license_count" != 1 ]; then
+    echo "LICENSE missing or duplicated in $archive" >&2
+    exit 1
+fi
+if ! unzip -p "$archive" LICENSE | cmp -s - "$root/LICENSE"; then
+    echo "LICENSE in $archive differs from the repository root" >&2
     exit 1
 fi
 echo "$archive"
