@@ -8,9 +8,9 @@ import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
-import { readConfig, onChange, dispose as disposeConfig } from './js/config.js';
-import { invalidate } from './js/keyring.js';
-import { ServerIndicator, NAME, makeButton } from './js/serverindicator.js';
+import { readConfig, onChange, dispose as disposeConfig } from './js/io/config.js';
+import { invalidate } from './js/io/keyring.js';
+import { ServerIndicator, NAME, makeButton } from './js/ui/serverindicator.js';
 
 export default class LlamaSwapIndicator extends Extension {
     enable() {

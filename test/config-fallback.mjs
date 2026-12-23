@@ -2,7 +2,7 @@
 // touch a legacy JSON file. Run with HOME set to a fresh temp directory.
 import GLib from 'gi://GLib';
 import { readConfig, writeConfig, bumpKeyGeneration, onChange, dispose,
-         normalizeEntry } from '../extension/js/config.js';
+         normalizeEntry } from '../extension/js/io/config.js';
 
 const home = GLib.getenv('LLAMA_SWAP_TEST_HOME');
 if (!home || home === '/' || GLib.get_home_dir() !== home)

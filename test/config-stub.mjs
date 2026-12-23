@@ -1,4 +1,4 @@
-// In-memory stand-in for extension/js/config.js, used by the prefs harness.
+// In-memory stand-in for extension/js/io/config.js, used by the prefs harness.
 // Keeps harness runs from touching the live config: real writes from
 // short-lived gjs processes can land late or out of order against persistent
 // dconf, and private dconf profiles do not isolate a harness. Reads and
@@ -7,7 +7,7 @@
 // from the real module; the real store has its own coverage in test/test.mjs.
 
 import { normalizeEntry, displayName, urlParses,
-         isPlaintextRemote } from '../extension/js/config.js';
+         isPlaintextRemote } from '../extension/js/io/config.js';
 
 function clone(v) {
     return JSON.parse(JSON.stringify(v));

@@ -10,8 +10,8 @@
 // watchdog, as everywhere else (this gjs build has no in-process exit).
 import GLib from 'gi://GLib';
 import Soup from 'gi://Soup';
-import { EventStream } from '../extension/js/stream.js';
-import { LogStream } from '../extension/js/logstream.js';
+import { EventStream } from '../extension/js/io/stream.js';
+import { LogStream } from '../extension/js/io/logstream.js';
 
 let failures = 0;
 let passes = 0;

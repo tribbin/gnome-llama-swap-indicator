@@ -12,7 +12,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 import { splitSse, parseEnvelope, backoffMs,
-         STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
+         STREAM_SESSION_TIMEOUT_S } from '../state/streamstate.js';
 import { openRequest } from './route.js';
 
 // Append b to a, returning a new buffer. get_data() yields a Uint8Array on

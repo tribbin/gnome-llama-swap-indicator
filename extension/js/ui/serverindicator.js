@@ -16,24 +16,24 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { readConfig, writeConfig, displayName, urlParses,
          isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
-         readTlsObservations, writeTlsObservations } from './config.js';
-import { getKey, invalidate } from './keyring.js';
+         readTlsObservations, writeTlsObservations } from '../io/config.js';
+import { getKey, invalidate } from '../io/keyring.js';
 import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
          isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
-    from './trust.js';
+    from '../state/trust.js';
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
-    from './route.js';
+    from '../io/route.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
-         shareStatusAsync, shareRun } from './sharing.js';
+         shareStatusAsync, shareRun } from '../io/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
          nextStreamStatus, statusRows, touch, pollIntervalSec,
-         PollGate } from './pollstate.js';
+         PollGate } from '../state/pollstate.js';
 import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
-    from './streamstate.js';
-import { EventStream } from './stream.js';
-import { LogStream } from './logstream.js';
-import { logState } from './logstate.js';
-import { unloadChip, pruneUnloading } from './unloadstate.js';
+    from '../state/streamstate.js';
+import { EventStream } from '../io/stream.js';
+import { LogStream } from '../io/logstream.js';
+import { logState } from '../state/logstate.js';
+import { unloadChip, pruneUnloading } from '../state/unloadstate.js';
 
 export const NAME = 'llama-swap-indicator';
 

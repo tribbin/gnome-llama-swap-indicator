@@ -3,7 +3,7 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
-import { backoffMs, STREAM_SESSION_TIMEOUT_S } from './streamstate.js';
+import { backoffMs, STREAM_SESSION_TIMEOUT_S } from '../state/streamstate.js';
 import { openRequest } from './route.js';
 
 export class LogStream {

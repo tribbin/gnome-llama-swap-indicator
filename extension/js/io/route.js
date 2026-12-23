@@ -3,7 +3,7 @@
 // and forget the certificate gate. The decisions stay in trust.js.
 
 import Soup from 'gi://Soup';
-import { blockDecision, hostFromUrl, isHttpsUrl, isTrusted } from './trust.js';
+import { blockDecision, hostFromUrl, isHttpsUrl, isTrusted } from '../state/trust.js';
 
 // Hosts whose unverified certificate this process accepted. glib-networking
 // keeps the session ticket after the Soup session is gone, so a later

@@ -8,7 +8,7 @@
 // build has no in-process exit).
 import { hostFromUrl, isLoopbackHost, isTrusted, blockDecision,
          trustDialogCopy, isHttpsUrl, tlsCertReason,
-         tlsTrustDialogCopy } from '../extension/js/trust.js';
+         tlsTrustDialogCopy } from '../extension/js/state/trust.js';
 
 let failures = 0;
 let passes = 0;
