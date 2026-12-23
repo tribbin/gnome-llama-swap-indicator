@@ -762,9 +762,15 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             dirty = false;
             setKey(entry.keySlot, row.get_text(), ok => {
                 if (ok) {
+                    row.subtitle = '';
                     bumpKeyGeneration(extPath);
                     if (onWritten)
                         onWritten();
+                } else {
+                    // Not stored: stay dirty for the close-flush retry, and
+                    // mark the row, or the field's text reads as a save.
+                    dirty = true;
+                    row.subtitle = 'Not saved: the keyring is unavailable';
                 }
             });
         };
