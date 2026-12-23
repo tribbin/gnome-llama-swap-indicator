@@ -111,6 +111,7 @@ export class ServerIndicator {
         // The menu rows for the running models (one group per model, the
         // single-model case included), managed by _syncBlockRows.
         this._blockItems = [];
+        this._handlers = [];
         // the last derived status (pollstate.js): prev for the next poll's
         // activity transitions, and the source for the unload model
         this._status = null;
@@ -122,19 +123,14 @@ export class ServerIndicator {
         this._shareState = null;
         this._sharePending = false;
         this._shareRow = null;
-        this._shareId = null;
         this._shareStopRow = null;
-        this._shareStopId = null;
         this._shareStartRow = null;
-        this._shareStartId = null;
         this._shareTimerId = null;
         this._shareRefreshId = null;
         this._shareSwitchTimeoutId = null;
         this._shareTargetState = null;
         this._sep1 = null;
         this._sep2 = null;
-        this._openId = null;
-        this._settingsId = null;
         this._stopped = false;
         // _unloadPending serializes the unload POSTs (the shared session's
         // timeout swap is only race-free with one in flight); _unloading marks
@@ -201,7 +197,6 @@ export class ServerIndicator {
         this._tlsWarnItem = null;
         this._tlsWarnLabel = null;
         this._approveItem = null;
-        this._approveId = null;
         if (isPlaintextRemote(this._serverUrl)) {
             this._warningItem = this._makeWarningRow('Unencrypted').item;
 
@@ -214,7 +209,7 @@ export class ServerIndicator {
             // same gap to the separator the warning row left.
             this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
             this._approveItem.style = 'margin-bottom: 6px;';
-            this._approveId = this._approveItem.connect('activate',
+            this._on(this._approveItem, 'activate',
                 () => this._openTrustDialog());
             this._approveItem.actor.visible = false;
         } else if (isHttpsUrl(this._serverUrl)) {
@@ -227,7 +222,7 @@ export class ServerIndicator {
 
             this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
             this._approveItem.style = 'margin-bottom: 6px;';
-            this._approveId = this._approveItem.connect('activate',
+            this._on(this._approveItem, 'activate',
                 () => this._openTlsTrustDialog());
             this._approveItem.actor.visible = false;
         }
@@ -252,20 +247,23 @@ export class ServerIndicator {
         if (this._sharePlan.kind === 'toggle') {
             this._shareRow = new PopupMenu.PopupMenuItem(shareRowText(null));
             this._shareRow.sensitive = false;
-            this._shareId = connectStayOpen(this._shareRow,
+            const shareId = connectStayOpen(this._shareRow,
                 () => this._shareToggled());
+            this._handlers.push([this._shareRow, shareId]);
             menu.addMenuItem(this._shareRow);
         } else if (this._sharePlan.kind === 'actions') {
             if (this._sharePlan.stop) {
                 this._shareStopRow = new PopupMenu.PopupMenuItem('Block sharing');
-                this._shareStopId = connectStayOpen(this._shareStopRow,
+                const stopId = connectStayOpen(this._shareStopRow,
                     () => this._shareRun('stop'));
+                this._handlers.push([this._shareStopRow, stopId]);
                 menu.addMenuItem(this._shareStopRow);
             }
             if (this._sharePlan.start) {
                 this._shareStartRow = new PopupMenu.PopupMenuItem('Allow sharing');
-                this._shareStartId = connectStayOpen(this._shareStartRow,
+                const startId = connectStayOpen(this._shareStartRow,
                     () => this._shareRun('start'));
+                this._handlers.push([this._shareStartRow, startId]);
                 menu.addMenuItem(this._shareStartRow);
             }
         }
@@ -275,7 +273,7 @@ export class ServerIndicator {
         // actions only.
 
         this._open = new PopupMenu.PopupMenuItem('Open Web UI');
-        this._openId = this._open.connect('activate', () => {
+        this._on(this._open, 'activate', () => {
             // Throws when no application handles the URI.
             try {
                 Gio.AppInfo.launch_default_for_uri(`${this._serverUrl}/ui`, null);
@@ -292,7 +290,7 @@ export class ServerIndicator {
         // the prefs, which is the short path to that. The
         // no-servers configure menu still offers both.
         this._settings = new PopupMenu.PopupMenuItem('Settings');
-        this._settingsId = this._settings.connect('activate',
+        this._on(this._settings, 'activate',
             () => this._mgr.openPreferences());
         menu.addMenuItem(this._settings);
 
@@ -335,26 +333,11 @@ export class ServerIndicator {
 
     stop() {
         this._stopped = true;
-        if (this._heartbeatId) {
-            GLib.source_remove(this._heartbeatId);
-            this._heartbeatId = null;
-        }
-        if (this._shareTimerId) {
-            GLib.source_remove(this._shareTimerId);
-            this._shareTimerId = null;
-        }
-        if (this._shareRefreshId) {
-            GLib.source_remove(this._shareRefreshId);
-            this._shareRefreshId = null;
-        }
-        if (this._shareSwitchTimeoutId) {
-            GLib.source_remove(this._shareSwitchTimeoutId);
-            this._shareSwitchTimeoutId = null;
-        }
-        if (this._repaintId) {
-            GLib.source_remove(this._repaintId);
-            this._repaintId = null;
-        }
+        this._clearTimer('_heartbeatId');
+        this._clearTimer('_shareTimerId');
+        this._clearTimer('_shareRefreshId');
+        this._clearTimer('_shareSwitchTimeoutId');
+        this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
             this._stream = null;
@@ -370,18 +353,9 @@ export class ServerIndicator {
             this._session.abort();
             this._session = null;
         }
-        if (this._shareRow && this._shareId)
-            this._shareRow.disconnect(this._shareId);
-        if (this._shareStopRow && this._shareStopId)
-            this._shareStopRow.disconnect(this._shareStopId);
-        if (this._shareStartRow && this._shareStartId)
-            this._shareStartRow.disconnect(this._shareStartId);
-        if (this._open && this._openId)
-            this._open.disconnect(this._openId);
-        if (this._settings && this._settingsId)
-            this._settings.disconnect(this._settingsId);
-        if (this._approveItem && this._approveId)
-            this._approveItem.disconnect(this._approveId);
+        for (const [item, id] of this._handlers)
+            item.disconnect(id);
+        this._handlers = [];
         if (this._button) {
             const area = Main.panel.statusArea;
             if (area && area[this.statusKey] === this._button)
@@ -390,9 +364,7 @@ export class ServerIndicator {
             this._button = null;
         }
         this._shareRow = this._shareStopRow = this._shareStartRow = null;
-        this._shareId = this._shareStopId = this._shareStartId = null;
         this._open = this._settings = this._approveItem = null;
-        this._openId = this._settingsId = this._approveId = null;
         this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
         this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
         this._icon = null;
@@ -405,6 +377,22 @@ export class ServerIndicator {
     }
 
     // ---- plumbing --------------------------------------------------------
+
+    _clearTimer(field) {
+        if (!this[field])
+            return false;
+        GLib.source_remove(this[field]);
+        this[field] = null;
+        return true;
+    }
+
+    _log(msg) {
+        log(`llama-swap-indicator: ${displayName(this._entry)}: ${msg}`);
+    }
+
+    _on(item, signal, cb) {
+        this._handlers.push([item, item.connect(signal, cb)]);
+    }
 
     // A network failure throws. An HTTP status, including 401 and 403, comes
     // back from msg.get_status() and is not an error.
@@ -696,9 +684,7 @@ export class ServerIndicator {
                     .filter(m => m.kind === 'ready' && proxyBlockedFor(m))
                     .map(m => hostFromUrl(m.proxy))[0] || null;
                 this._syncProxyRecord(blockedHost);
-                // Fetch metrics for ready models through the proxy's /upstream
-                // route, falling back to the direct backend port. Loading and
-                // unloading models have no proxy yet.
+                // Loading and unloading models have no proxy yet.
                 const readyModels = info.models.filter(m => m.kind === 'ready');
                 if (!readyModels.length) {
                     this._apply(info);
@@ -712,37 +698,39 @@ export class ServerIndicator {
                         return;
                     this._apply(info);
                 };
-                for (const m of readyModels) {
-                    const proxyBlocked = proxyBlockedFor(m);
-                    const metricsUrl = url + '/upstream/' +
-                        m.model.split('/').map(encodeURIComponent).join('/') +
-                        '/metrics';
-                    this._httpGet(metricsUrl, key, (err2, text) => {
-                        if (this._stopped || !this._pollGate.current(gen))
-                            return;
-                        if (!err2 && typeof text === 'string') {
-                            m.metrics = metricsInfo(text);
-                            allDone();
-                            return;
-                        }
-                        if (proxyBlocked) {
-                            // The fallback would send the key to an untrusted
-                            // plaintext host: skip it, metrics stay null.
-                            m.metrics = null;
-                            allDone();
-                            return;
-                        }
-                        this._httpGet(m.proxy + '/metrics', key,
-                            (err3, text3) => {
-                                if (this._stopped
-                                        || !this._pollGate.current(gen))
-                                    return;
-                                m.metrics = (!err3 && typeof text3 === 'string')
-                                    ? metricsInfo(text3) : null;
-                                allDone();
-                            });
-                    });
-                }
+                for (const m of readyModels)
+                    this._fetchModelMetrics(gen, key, m, proxyBlockedFor(m),
+                        allDone);
+            });
+        });
+    }
+
+    // A superseded generation settles nothing: onDone stays un-called, so
+    // the abandoned poll never applies a stale result.
+    _fetchModelMetrics(gen, key, m, proxyBlocked, onDone) {
+        const metricsUrl = this._serverUrl + '/upstream/' +
+            m.model.split('/').map(encodeURIComponent).join('/') + '/metrics';
+        this._httpGet(metricsUrl, key, (err, text) => {
+            if (this._stopped || !this._pollGate.current(gen))
+                return;
+            if (!err && typeof text === 'string') {
+                m.metrics = metricsInfo(text);
+                onDone();
+                return;
+            }
+            if (proxyBlocked) {
+                // The fallback would send the key to an untrusted
+                // plaintext host: skip it, metrics stay null.
+                m.metrics = null;
+                onDone();
+                return;
+            }
+            this._httpGet(m.proxy + '/metrics', key, (err2, text2) => {
+                if (this._stopped || !this._pollGate.current(gen))
+                    return;
+                m.metrics = (!err2 && typeof text2 === 'string')
+                    ? metricsInfo(text2) : null;
+                onDone();
             });
         });
     }
@@ -809,8 +797,7 @@ export class ServerIndicator {
             // (approve it in the prefs), not a per-poll diagnostic.
             if (!this._loggedProxyHosts.has(host)) {
                 this._loggedProxyHosts.add(host);
-                log(`llama-swap-indicator: ${displayName(this._entry)}: `
-                    + `skipping untrusted proxy host ${host}; `
+                this._log(`skipping untrusted proxy host ${host}; `
                     + 'approve the route in the settings');
             }
         } else if (typeof prev === 'string') {
@@ -851,8 +838,7 @@ export class ServerIndicator {
         if (!host || this._loggedRedirectHosts.has(host))
             return;
         this._loggedRedirectHosts.add(host);
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + `route redirected to ${host}, whose certificate is not `
+        this._log(`route redirected to ${host}, whose certificate is not `
             + 'trusted and was not accepted');
     }
 
@@ -879,15 +865,9 @@ export class ServerIndicator {
             return;
         this._blocked = true;
         this._blockedKind = kind || 'plain';
-        if (this._heartbeatId) {
-            GLib.source_remove(this._heartbeatId);
-            this._heartbeatId = null;
+        if (this._clearTimer('_heartbeatId'))
             this._heartbeatInterval = null;
-        }
-        if (this._repaintId) {
-            GLib.source_remove(this._repaintId);
-            this._repaintId = null;
-        }
+        this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
             this._stream = null;
@@ -1040,8 +1020,7 @@ export class ServerIndicator {
             'tls');
         // One journal line per block, like the skipped-proxy line: a
         // blocked entry does not re-poll, so this cannot flood.
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + `blocked: certificate not trusted (${reason}); `
+        this._log(`blocked: certificate not trusted (${reason}); `
             + 'approve the route in the server menu');
     }
 
@@ -1164,8 +1143,7 @@ export class ServerIndicator {
             onUnsupported: () => {
                 this._streamDisabled = true;
                 this._retuneHeartbeat();
-                log(`llama-swap-indicator: ${displayName(this._entry)}: `
-                    + 'server has no /api/events; polling only');
+                this._log('server has no /api/events; polling only');
             },
         });
         this._stream.start();
@@ -1212,8 +1190,8 @@ export class ServerIndicator {
         this._retuneHeartbeat();
         if (ok)
             return;
-        log(`llama-swap-indicator: ${displayName(this._entry)}: `
-            + 'modelStatus payload is not an array; polling at the configured interval');
+        this._log('modelStatus payload is not an array; '
+            + 'polling at the configured interval');
         this._triggerPoll();
     }
 
@@ -1485,7 +1463,7 @@ export class ServerIndicator {
         this._iconState = state;
         // a real state change (idle, down, loading, ready, busy): worth a
         // journal line, unlike the per-minute aging text in _rows
-        log(`llama-swap-indicator: ${displayName(this._entry)}: icon ${state}`);
+        this._log(`icon ${state}`);
         const file = GLib.build_filenamev(
             [this._mgr.path, 'icons', `llama-${state}.svg`]);
         if (!this._icons[state])
