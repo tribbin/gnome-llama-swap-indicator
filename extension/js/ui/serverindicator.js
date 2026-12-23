@@ -1,10 +1,9 @@
-// One server's panel icon and menu: ServerIndicator with its menu rows,
-// chips and gate dialogs. First UI module in js/: it imports St, Clutter,
-// PopupMenu and Main, so the gjs harness cannot load it and tests must not
-// import it. extension.js keeps the manager and takes NAME and makeButton
-// from here for the configure button.
+// One server's panel icon and menu: ServerIndicator with its state,
+// polling, streams and gate orchestration. A UI module: it builds Shell
+// widgets (St, PopupMenu, Main), so the gjs harness cannot load it and
+// tests must not import it. extension.js keeps the manager and takes
+// NAME and makeButton from here for the configure button.
 
-import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
@@ -12,8 +11,6 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
-import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { readConfig, writeConfig, displayName, urlParses,
          isPlaintextRemote, readReportedProxyHosts, writeReportedProxyHosts,
          readTlsObservations, writeTlsObservations } from '../io/config.js';
@@ -23,9 +20,9 @@ import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
     from '../state/trust.js';
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
     from '../io/route.js';
-import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
-         shareStatusAsync, shareRun } from '../io/sharing.js';
-import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
+import { ProxyRecordCache, TlsRecordCache } from '../io/observations.js';
+import { fetchModelMetrics } from '../io/metrics.js';
+import { runningInfo, httpStatusInfo, nextStatus,
          nextStreamStatus, statusRows, touch, pollIntervalSec,
          PollGate } from '../state/pollstate.js';
 import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
@@ -33,7 +30,12 @@ import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
 import { EventStream } from '../io/stream.js';
 import { LogStream } from '../io/logstream.js';
 import { logState } from '../state/logstate.js';
-import { unloadChip, pruneUnloading } from '../state/unloadstate.js';
+import { applySlotSignal } from '../state/liveslots.js';
+import { pruneUnloading } from '../state/unloadstate.js';
+import { showTrustDialog } from './dialogs.js';
+import { SharingControl } from './sharingcontrol.js';
+import { makeDataRow, makeWarningRow, makeUnloadChip,
+         DATA_ROW_STYLE } from './widgets.js';
 
 export const NAME = 'llama-swap-indicator';
 
@@ -51,31 +53,6 @@ const TRIGGER_MIN_INTERVAL_SEC = 1;
 // define no named colors to reference instead.
 const NAME_STYLE_NORMAL = 'font-weight: bold;';
 const NAME_STYLE_BLOCKED = 'font-weight: bold; color: #9a9996;';
-
-// The per-model Unload chip: a self-highlighting pill (the theme's row
-// highlight would light the whole row); the translucent gray adapts to theme.
-const CHIP_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.2);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.45);';
-const CHIP_HOVER_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.38);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.6);';
-// Loading and unloading show the chip disabled rather than absent, so the
-// block keeps one shape and the menu does not jump when the model is ready.
-const CHIP_DISABLED_STYLE = 'padding: 2px 18px; border-radius: 9999px;'
-    + ' background-color: rgba(128, 128, 128, 0.1);'
-    + ' border: 1px solid rgba(128, 128, 128, 0.25);';
-const CHIP_DISABLED_LABEL_STYLE = 'color: #9a9996;';
-
-// PopupMenuBase closes the menu in an AFTER handler on a menu item's
-// 'activate' signal (GNOME 46-48). Stop that handler for actions whose result
-// should remain visible in the open menu; normal rows keep their usual close.
-function connectStayOpen(item, activate) {
-    return item.connect('activate', () => {
-        item.stop_emission_by_name('activate');
-        activate();
-    });
-}
 
 // Center the dropdown on the orb; BoxPointer clamps it at screen edges.
 export function makeButton(label) {
@@ -102,10 +79,9 @@ export class ServerIndicator {
         // One log stream per ready model, keyed by model id: a missing or
         // rejected log connection for one model must not disable another's.
         this._logStreams = new Map();
-        // Per-slot live signals (parallel sessions are parallel slots):
-        // "model|slot id" -> { model, phase, progress, rate, at }. The model
-        // is part of the key because two models can each have a slot 0.
-        // Cleared when no model is busy.
+        // Per-slot live signals (parallel sessions are parallel slots);
+        // the rules and key shape live in js/state/liveslots.js. Cleared
+        // when no model is busy.
         this._liveSlots = new Map();
         // The menu rows for the running models (one group per model, the
         // single-model case included), managed by _syncBlockRows.
@@ -115,19 +91,11 @@ export class ServerIndicator {
         // activity transitions, and the source for the unload model
         this._status = null;
         this._icons = {};
-        // Sharing control: the plan decides which rows exist, the
-        // state is the last status read, and the two timers are the slow 30 s
-        // refresh plus the ~2 s post-click refresh.
-        this._sharePlan = sharePlan(entry);
-        this._shareState = null;
-        this._sharePending = false;
-        this._shareRow = null;
-        this._shareStopRow = null;
-        this._shareStartRow = null;
-        this._shareTimerId = null;
-        this._shareRefreshId = null;
-        this._shareSwitchTimeoutId = null;
-        this._shareTargetState = null;
+        // Sharing control: the plan decides which rows exist, the state is
+        // the last status read, and the timers are the slow 30 s refresh
+        // plus the ~2 s post-click refresh.
+        this._sharing = new SharingControl(entry, this._mgr,
+            msg => this._log(msg), () => this._stopped);
         this._sep1 = null;
         this._sep2 = null;
         this._stopped = false;
@@ -138,24 +106,27 @@ export class ServerIndicator {
         this._unloading = new Set();
         this._sig = null;
         // Trusted-route gate state: _blocked is the rendered state (the
-        // decision itself is re-resolved per poll, never cached);
-        // _proxyRecorded shadows the reported-proxy-hosts entry this
-        // indicator last wrote, so only real transitions touch dconf.
+        // decision itself is re-resolved per poll, never cached); the
+        // observation caches own the dconf shadows, so only real
+        // transitions touch dconf.
         this._blocked = false;
-        this._proxyRecorded = undefined;
-        this._loggedProxyHosts = new Set();
+        this._proxyCache = new ProxyRecordCache(
+            () => readReportedProxyHosts(this._mgr.path),
+            map => writeReportedProxyHosts(this._mgr.path, map),
+            entry.id);
         // Certificate-gate state: _blockedKind tells the two gates apart
         // (the plaintext block lifts in place when the key is removed; the
         // certificate block lifts only on a rebuild, because re-evaluating
         // it needs a fresh handshake). _tlsLastErrors is the certificate
         // flags of the last observed /running handshake, and _tlsIssue the
         // details of the block that tripped it, for the approval dialog.
-        // _tlsRecorded shadows the last tls-observations record this
-        // indicator wrote (serialized), so only real changes touch dconf.
         this._blockedKind = 'plain';
         this._tlsLastErrors = null;
         this._tlsIssue = null;
-        this._tlsRecorded = undefined;
+        this._tlsCache = new TlsRecordCache(
+            () => readTlsObservations(this._mgr.path),
+            map => writeTlsObservations(this._mgr.path, map),
+            entry.id);
         this._loggedRedirectHosts = new Set();
         // Polling: the gate tags attempts and supersedes them when a
         // snapshot applies; the heartbeat keeps the loop alive; the last
@@ -186,18 +157,16 @@ export class ServerIndicator {
         const menu = button.menu;
         this._menu = menu;
 
-        this._readOnly = { activate: false, can_focus: false, hover: false };
-        this._dataRowStyle = 'padding-top: 2px; padding-bottom: 2px;';
-        this._nameItem = this._makeDataRow(label);
-        this._nameItem.style = this._dataRowStyle + ' margin-top: 6px;';
+        this._nameItem = makeDataRow(label);
+        this._nameItem.style = DATA_ROW_STYLE + ' margin-top: 6px;';
         this._nameItem.label.style = NAME_STYLE_NORMAL;
-        this._statusItem = this._makeDataRow('');
+        this._statusItem = makeDataRow('');
         this._warningItem = null;
         this._tlsWarnItem = null;
         this._tlsWarnLabel = null;
         this._approveItem = null;
         if (isPlaintextRemote(this._serverUrl)) {
-            this._warningItem = this._makeWarningRow('Unencrypted').item;
+            this._warningItem = makeWarningRow('Unencrypted').item;
 
             // The blocked state's action: a normal clickable menu item (like
             // Unload/Open Web UI), shown only while the gate blocks. It
@@ -214,7 +183,7 @@ export class ServerIndicator {
         } else if (isHttpsUrl(this._serverUrl)) {
             // An endorsement covers an unknown CA only. Expired and hostname
             // mismatch keep this row until the certificate is fixed.
-            const tlsWarn = this._makeWarningRow('');
+            const tlsWarn = makeWarningRow('');
             this._tlsWarnItem = tlsWarn.item;
             this._tlsWarnLabel = tlsWarn.label;
             this._tlsWarnItem.actor.visible = false;
@@ -225,7 +194,7 @@ export class ServerIndicator {
                 () => this._openTlsTrustDialog());
             this._approveItem.actor.visible = false;
         }
-        this._statusItem.style = this._dataRowStyle
+        this._statusItem.style = DATA_ROW_STYLE
             + (this._warningItem || this._tlsWarnItem
                 ? '' : ' margin-bottom: 6px;');
 
@@ -243,29 +212,7 @@ export class ServerIndicator {
 
         // Sharing rows: a toggle row when the entry carries a status command
         // plus stop and start, otherwise up to two action rows.
-        if (this._sharePlan.kind === 'toggle') {
-            this._shareRow = new PopupMenu.PopupMenuItem(shareRowText(null));
-            this._shareRow.sensitive = false;
-            const shareId = connectStayOpen(this._shareRow,
-                () => this._shareToggled());
-            this._handlers.push([this._shareRow, shareId]);
-            menu.addMenuItem(this._shareRow);
-        } else if (this._sharePlan.kind === 'actions') {
-            if (this._sharePlan.stop) {
-                this._shareStopRow = new PopupMenu.PopupMenuItem('Block sharing');
-                const stopId = connectStayOpen(this._shareStopRow,
-                    () => this._shareRun('stop'));
-                this._handlers.push([this._shareStopRow, stopId]);
-                menu.addMenuItem(this._shareStopRow);
-            }
-            if (this._sharePlan.start) {
-                this._shareStartRow = new PopupMenu.PopupMenuItem('Allow sharing');
-                const startId = connectStayOpen(this._shareStartRow,
-                    () => this._shareRun('start'));
-                this._handlers.push([this._shareStartRow, startId]);
-                menu.addMenuItem(this._shareStartRow);
-            }
-        }
+        this._sharing.build(menu);
 
         // Unloading lives on the per-model chips, so the action group
         // keeps the route-level actions only.
@@ -305,16 +252,7 @@ export class ServerIndicator {
         // fired immediately so the rows fill in at once.
         this._retuneHeartbeat();
         this._pollOnce();
-        // The sharing status has its own timers: the initial fill
-        // plus a slow per-server 30 s read. It does not ride on the poll
-        // loop, so a server that is down still shows its sharing state.
-        if (this._sharePlan.kind === 'toggle') {
-            this._refreshShare();
-            this._shareTimerId = this._mgr.addTimeout(30, () => {
-                this._refreshShare();
-                return true;
-            });
-        }
+        this._sharing.start();
         // Repaint timer: ages the "last activity" text between polls without
         // a network round trip. Needed because the stream backstop poll can
         // be a minute wide while the rows still age every minute.
@@ -331,9 +269,7 @@ export class ServerIndicator {
     stop() {
         this._stopped = true;
         this._clearTimer('_heartbeatId');
-        this._clearTimer('_shareTimerId');
-        this._clearTimer('_shareRefreshId');
-        this._clearTimer('_shareSwitchTimeoutId');
+        this._sharing.stop();
         this._clearTimer('_repaintId');
         if (this._stream) {
             this._stream.stop();
@@ -353,6 +289,7 @@ export class ServerIndicator {
         for (const [item, id] of this._handlers)
             item.disconnect(id);
         this._handlers = [];
+        this._sharing.destroy();
         if (this._button) {
             const area = Main.panel.statusArea;
             if (area && area[this.statusKey] === this._button)
@@ -360,7 +297,6 @@ export class ServerIndicator {
             this._button.destroy();
             this._button = null;
         }
-        this._shareRow = this._shareStopRow = this._shareStartRow = null;
         this._open = this._settings = this._approveItem = null;
         this._warningItem = this._tlsWarnItem = this._tlsWarnLabel = null;
         this._statusItem = this._nameItem = this._sep1 = this._sep2 = null;
@@ -368,9 +304,6 @@ export class ServerIndicator {
         this._icons = {};
         this._menu = null;
         this._status = null;
-        this._shareState = null;
-        this._sharePlan = null;
-        this._shareTargetState = null;
     }
 
     // ---- plumbing --------------------------------------------------------
@@ -498,99 +431,6 @@ export class ServerIndicator {
             this._unloading);
     }
 
-    // ---- sharing control -------------------------------------------------
-
-    // Keep the label and sensitivity in sync, including while a toggle is
-    // waiting for its target state to appear.
-    _paintShareRow() {
-        if (!this._shareRow)
-            return;
-        this._shareRow.label.set_text(this._shareTargetState === null
-            ? shareRowText(this._shareState)
-            : this._shareTargetState === 'on'
-                ? 'Sharing: allowing...'
-                : 'Sharing: blocking...');
-        this._shareRow.sensitive = this._shareTargetState === null
-            && shareToggleAvailable(this._sharePlan, this._shareState);
-    }
-
-    _scheduleShareRefresh() {
-        if (this._shareRefreshId)
-            GLib.source_remove(this._shareRefreshId);
-        this._shareRefreshId = this._mgr.addTimeout(2, () => {
-            this._shareRefreshId = null;
-            this._refreshShare();
-            return false;
-        });
-    }
-
-    // The pending guard keeps the initial fill, the 30 s timer, and the
-    // post-click refresh from overlapping subprocess reads.
-    _refreshShare() {
-        if (this._stopped || this._sharePending ||
-                this._sharePlan.kind !== 'toggle')
-            return;
-        this._sharePending = true;
-        shareStatusAsync(this._entry, r => {
-            this._sharePending = false;
-            if (this._stopped)
-                return;
-            const state = r ? r.state : null;
-            this._shareState = state;
-            if (this._shareTargetState !== null) {
-                if (state === this._shareTargetState) {
-                    this._shareTargetState = null;
-                    if (this._shareSwitchTimeoutId) {
-                        GLib.source_remove(this._shareSwitchTimeoutId);
-                        this._shareSwitchTimeoutId = null;
-                    }
-                    if (this._shareRefreshId) {
-                        GLib.source_remove(this._shareRefreshId);
-                        this._shareRefreshId = null;
-                    }
-                } else if (!this._shareRefreshId) {
-                    // The command has not taken effect yet. Keep the row
-                    // disabled and try again, rather than allowing a second
-                    // click to launch the same command twice.
-                    this._scheduleShareRefresh();
-                }
-            }
-            this._paintShareRow();
-        });
-    }
-
-    // Keep the toggle insensitive until the status command confirms the new
-    // state, or for at most 20 s if the command fails or status stays stale.
-    _shareToggled() {
-        if (this._shareTargetState !== null)
-            return;
-        const action = shareClickAction(this._shareState);
-        if (!action || !this._shareRun(action))
-            return;
-        this._shareTargetState = action === 'stop' ? 'off' : 'on';
-        this._paintShareRow();
-        this._scheduleShareRefresh();
-        this._shareSwitchTimeoutId = this._mgr.addTimeout(20, () => {
-            this._shareSwitchTimeoutId = null;
-            this._shareTargetState = null;
-            if (this._shareRefreshId) {
-                GLib.source_remove(this._shareRefreshId);
-                this._shareRefreshId = null;
-            }
-            if (!this._stopped)
-                this._paintShareRow();
-            return false;
-        });
-    }
-
-    // Run the entry's stop or start command through the manager's spawn.
-    // shareRun parses the command line (expanding a leading ~) and reports
-    // whether anything was actually run.
-    _shareRun(which) {
-        return shareRun(this._entry, which,
-            (cmd, args) => this._mgr.spawn(cmd, args));
-    }
-
     // ---- polling ---------------------------------------------------------
 
     // One independent poll attempt, tagged with the current generation: a
@@ -695,39 +535,18 @@ export class ServerIndicator {
                         return;
                     this._apply(info);
                 };
+                const isStale = () => this._stopped
+                    || !this._pollGate.current(gen);
                 for (const m of readyModels)
-                    this._fetchModelMetrics(gen, key, m, proxyBlockedFor(m),
-                        allDone);
-            });
-        });
-    }
-
-    // A superseded generation settles nothing: onDone stays un-called, so
-    // the abandoned poll never applies a stale result.
-    _fetchModelMetrics(gen, key, m, proxyBlocked, onDone) {
-        const metricsUrl = this._serverUrl + '/upstream/' +
-            m.model.split('/').map(encodeURIComponent).join('/') + '/metrics';
-        this._httpGet(metricsUrl, key, (err, text) => {
-            if (this._stopped || !this._pollGate.current(gen))
-                return;
-            if (!err && typeof text === 'string') {
-                m.metrics = metricsInfo(text);
-                onDone();
-                return;
-            }
-            if (proxyBlocked) {
-                // The fallback would send the key to an untrusted
-                // plaintext host: skip it, metrics stay null.
-                m.metrics = null;
-                onDone();
-                return;
-            }
-            this._httpGet(m.proxy + '/metrics', key, (err2, text2) => {
-                if (this._stopped || !this._pollGate.current(gen))
-                    return;
-                m.metrics = (!err2 && typeof text2 === 'string')
-                    ? metricsInfo(text2) : null;
-                onDone();
+                    fetchModelMetrics({
+                        get: (u, k, cb) => this._httpGet(u, k, cb),
+                        isStale,
+                        serverUrl: url,
+                        key,
+                        m,
+                        proxyBlocked: proxyBlockedFor(m),
+                        onDone: allDone,
+                    });
             });
         });
     }
@@ -771,61 +590,12 @@ export class ServerIndicator {
 
     // ---- trusted-route gate ----------------------------------------------
 
-    // Keep the reported-proxy observation cache in sync with what the server
-    // currently reports: host when an untrusted proxy was skipped, null when
-    // it reports none (no model, trusted proxy, or no key). The first call
-    // adopts whatever an earlier run recorded, so a stale entry is kept or
-    // cleared correctly instead of lingering; after that only real
-    // transitions read or write dconf.
     _syncProxyRecord(host) {
-        if (this._proxyRecorded === undefined) {
-            const map = readReportedProxyHosts(this._mgr.path);
-            this._proxyRecorded = typeof map[this._entry.id] === 'string'
-                ? map[this._entry.id] : null;
-        }
-        if (host === this._proxyRecorded)
-            return;
-        const prev = this._proxyRecorded;
-        this._proxyRecorded = host;
-        const map = readReportedProxyHosts(this._mgr.path);
-        if (host) {
-            map[this._entry.id] = host;
-            // One journal line per host: a skipped proxy is actionable,
-            // not a per-poll diagnostic.
-            if (!this._loggedProxyHosts.has(host)) {
-                this._loggedProxyHosts.add(host);
-                this._log(`skipping untrusted proxy host ${host}; `
-                    + 'approve the route in the settings');
-            }
-        } else if (typeof prev === 'string') {
-            delete map[this._entry.id];
-        } else {
-            return;   // nothing was recorded; no write needed
-        }
-        writeReportedProxyHosts(this._mgr.path, map);
+        this._proxyCache.sync(host, msg => this._log(msg));
     }
 
-    // The TLS observation cache: record this entry's last observed
-    // certificate state so the settings row can show the same warning and
-    // approval dialog the menu shows. Best-effort like the proxy record:
-    // write only when the record changes (flags, presenting host, or the
-    // certificate details), which also rewrites a record left in an
-    // older shape; a record for a removed entry is invisible because
-    // prefs builds rows from the server list.
     _syncTlsRecord(flags, cert, host) {
-        if (this._tlsRecorded === undefined) {
-            const map = readTlsObservations(this._mgr.path);
-            const rec = map[this._entry.id];
-            this._tlsRecorded = rec ? JSON.stringify(rec) : null;
-        }
-        const record = tlsObservation(flags, cert, host);
-        const json = JSON.stringify(record);
-        if (json === this._tlsRecorded)
-            return;
-        this._tlsRecorded = json;
-        const map = readTlsObservations(this._mgr.path);
-        map[this._entry.id] = record;
-        writeTlsObservations(this._mgr.path, map);
+        this._tlsCache.sync(flags, cert, host);
     }
 
     // One journal line per host per indicator: a route that redirects
@@ -920,41 +690,13 @@ export class ServerIndicator {
             this._startStream();
     }
 
-    // The approval dialog's Shell shape, shared by both gates: the copy
-    // and the confirm action differ, the dialog does not. The Shell's
-    // ModalDialog, the same pattern the access dialog uses.
-    _showTrustDialog(copy, onConfirm) {
-        const dialog = new ModalDialog.ModalDialog();
-        const content = new Dialog.MessageDialogContent({
-            title: copy.heading,
-            description: copy.body,
-        });
-        dialog.contentLayout.add_child(content);
-        dialog.addButton({
-            label: 'Cancel',
-            action: () => dialog.close(),
-            key: Clutter.KEY_Escape,
-        });
-        dialog.addButton({
-            label: copy.confirm,
-            action: () => {
-                onConfirm();
-                dialog.close();
-            },
-        });
-        // A failed grab leaves the dialog unshown; destroy it so it does
-        // not linger in the modal group.
-        if (!dialog.open())
-            dialog.destroy();
-    }
-
     // The approval dialog for this entry's host, from the plaintext
     // gate's blocked menu.
     _openTrustDialog() {
         const host = hostFromUrl(this._serverUrl);
         if (!host)
             return;
-        this._showTrustDialog(
+        showTrustDialog(
             trustDialogCopy(host, `Server URL: ${this._serverUrl}`),
             () => this._addTrustedHost(host));
     }
@@ -1037,7 +779,7 @@ export class ServerIndicator {
         // A visible row below the status carries the gap to whatever
         // follows; the status row needs its own margin only when nothing
         // does (the blocked state's approve row counts).
-        this._statusItem.style = this._dataRowStyle
+        this._statusItem.style = DATA_ROW_STYLE
             + (show || this._blocked ? '' : ' margin-bottom: 6px;');
     }
 
@@ -1051,7 +793,7 @@ export class ServerIndicator {
         const issue = this._tlsIssue || {};
         // The shared trusted list: the certificate endorsement and the
         // plaintext approval are one host-level vouch.
-        this._showTrustDialog(
+        showTrustDialog(
             tlsTrustDialogCopy(host, `Server URL: ${this._serverUrl}`,
                 { subject: issue.subject || null,
                   issuer: issue.issuer || null,
@@ -1251,36 +993,7 @@ export class ServerIndicator {
         if (!signal)
             return;
         const now = Date.now() / 1000;
-        const key = `${model}|${signal.id}`;
-        if (signal.end) {
-            this._liveSlots.delete(key);
-        } else if (signal.start) {
-            // The slot took a new task: its progress starts from zero.
-            this._liveSlots.set(key, { model,
-                phase: 'prefill', progress: null, rate: null, at: now });
-        } else {
-            const prev = this._liveSlots.get(key);
-            // Once prefill is complete, another old progress line must not
-            // move this slot backwards.
-            if (signal.phase === 'prefill'
-                && prev && prev.phase === 'generating')
-                return;
-            this._liveSlots.set(key, {
-                model,
-                phase: signal.phase,
-                progress: signal.phase === 'prefill' ? signal.progress : null,
-                rate: signal.phase === 'generating'
-                    ? (signal.rate || (prev && prev.rate) || null) : null,
-                at: now,
-            });
-        }
-        // Working slots emit every few seconds; a slot whose lines stop
-        // (finished during a stream gap, so no release line arrived) drops
-        // out after a window.
-        for (const [id, entry] of [...this._liveSlots]) {
-            if (now - entry.at > 20)
-                this._liveSlots.delete(id);
-        }
+        applySlotSignal(this._liveSlots, model, signal, now);
         this._status = touch(this._status, now);
         this._render();
     }
@@ -1343,110 +1056,25 @@ export class ServerIndicator {
                 add(new PopupMenu.PopupSeparatorMenuItem());
             // The name row hides in this mode, so the first header takes its
             // top margin.
-            const headerRow = this._makeDataRow(block.header);
+            const headerRow = makeDataRow(block.header);
             headerRow.label.style = NAME_STYLE_NORMAL;
             if (i === 0)
-                headerRow.style = this._dataRowStyle + ' margin-top: 6px;';
+                headerRow.style = DATA_ROW_STYLE + ' margin-top: 6px;';
             add(headerRow);
             // With two or more live slots the one-row-per-slot lines replace
             // the status line, whose joined text would only repeat them.
             if (!block.sessionRows)
-                add(this._makeDataRow(block.statusLine));
+                add(makeDataRow(block.statusLine));
             (block.sessionRows || []).forEach(text =>
-                add(this._makeDataRow(text)));
-            add(this._makeUnloadChip(block.model, block.unloadable));
+                add(makeDataRow(text)));
+            add(makeUnloadChip(block.model, block.unloadable,
+                this._unloading.has(block.model),
+                m => this._unloadModel(m)));
         });
         if (gap && this._blockItems.length) {
             const last = this._blockItems[this._blockItems.length - 1];
             last.style = (last.style || '') + ' margin-bottom: 6px;';
         }
-    }
-
-    // The wrapping row stays inert so only the chip highlights, and it never
-    // emits 'activate', so the menu stays open on click.
-    _makeUnloadChip(model, enabled) {
-        const { label: text, active } = unloadChip(model, enabled,
-            this._unloading.has(model));
-        const item = new PopupMenu.PopupBaseMenuItem(
-            { activate: false, can_focus: false, hover: false });
-        item.track_hover = false;
-        const chip = new St.BoxLayout({
-            style: active ? CHIP_STYLE : CHIP_DISABLED_STYLE,
-            reactive: active,
-            track_hover: active,
-            x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const label = new St.Label({
-            text,
-            x_expand: true,
-            y_expand: true,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        label.clutter_text.x_expand = true;
-        label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-        if (!active)
-            label.style = CHIP_DISABLED_LABEL_STYLE;
-        chip.add_child(label);
-        if (active) {
-            const click = new Clutter.ClickAction({ enabled: true });
-            click.connect('clicked', () => this._unloadModel(model));
-            chip.add_action(click);
-            chip.connect('notify::hover', () => {
-                chip.style = chip.hover ? CHIP_HOVER_STYLE : CHIP_STYLE;
-            });
-        }
-        item.add_child(chip);
-        // Compact padding like the data rows; the theme's default would
-        // float the chip in extra vertical space.
-        item.style = this._dataRowStyle + ' margin-top: 3px;';
-        return item;
-    }
-
-    // A read-only, full-contrast, centered data row (name, status, and the
-    // parallel-session rows share this look). Two traps:
-    // - activate:false instead of the shell's reactive:false read-only
-    //   pattern: reactive:false makes St add :insensitive, and the theme
-    //   paints insensitive menu items muted.
-    // - Centering needs x_expand on the label and its internal ClutterText
-    //   plus x_align CENTER: the box layout only hands extra width to
-    //   expanding children.
-    _makeDataRow(text) {
-        const item = new PopupMenu.PopupMenuItem(text, this._readOnly);
-        item.track_hover = false;
-        item.style = this._dataRowStyle;
-        item.label.x_expand = true;
-        item.label.clutter_text.x_expand = true;
-        item.label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-        return item;
-    }
-
-    // A read-only, centered warning row (icon + label) for the route
-    // badges: the plaintext badge is static, the certificate badge's label
-    // is set per observation. Both gates share the look so the two rows
-    // cannot drift.
-    _makeWarningRow(text) {
-        const item = new PopupMenu.PopupBaseMenuItem(this._readOnly);
-        item.track_hover = false;
-        item.style = this._dataRowStyle
-            + ' margin-bottom: 6px; color: #cd9309;';
-        const badge = new St.BoxLayout({
-            x_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 4px;',
-        });
-        badge.add_child(new St.Icon({
-            icon_name: 'dialog-warning-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        const label = new St.Label({
-            text: text || '',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        badge.add_child(label);
-        item.add_child(badge);
-        return { item, label };
     }
 
     _iconFor(state) {
