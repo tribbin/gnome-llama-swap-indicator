@@ -2,6 +2,13 @@
 // event stream; polls reconcile missed events and carry metrics, proxy, and
 // errors. Every Soup message is built in js/route.js, which applies the
 // trusted-route and certificate gates.
+//
+// Where things live: this file is the manager. js/ui/ builds the menu and
+// its widgets. js/io/ holds everything that talks to the outside world:
+// the streams, Secret Service keys (keyring.js), dconf settings
+// (config.js) and the sharing commands the user configures (sharing.js
+// runs them as user processes). js/state/ holds the pure logic, with no
+// Shell imports, so the test harness can load it.
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
