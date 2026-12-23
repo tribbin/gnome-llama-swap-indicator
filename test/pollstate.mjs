@@ -497,7 +497,7 @@ async function main() {
     check('busy rows', r10.blocks[0].statusLine === 'pre-filling'
         && r10.icon === 'busy');
 
-    // Deferred counts as busy (the sessions counts are no longer shown).
+    // Deferred counts as busy.
     const r11 = statusRows(nextStatus(null, readyInfo(METRICS_DEFERRED), 1000), 'home');
     check('deferred counts as busy',
         r11.blocks[0].statusLine === 'waiting' && r11.icon === 'busy',

@@ -37,8 +37,8 @@ export function runningInfo(body) {
 }
 
 // An HTTP response status to the poll info it dictates: 401 and 403 are
-// auth failures; 2xx returns null so the body decides as before; every
-// other status is a server error carrying the code.
+// auth failures; 2xx returns null so the body decides; every other
+// status is a server error carrying the code.
 export function httpStatusInfo(status) {
     if (status === 401 || status === 403)
         return { kind: 'auth' };
@@ -361,8 +361,8 @@ export function statusRows(status, name, live = null) {
     case 'auth':
         return rows(`${name}: (no model)`, 'auth failed', 'down');
     case 'error':
-        // A non-2xx /running answer, reported as it is instead of the
-        // calm idle a broken server used to render as.
+        // A non-2xx /running answer, reported as it is: a broken server
+        // reads as down, not as calm idle.
         return rows(`${name}: (no model)`, status.httpStatus
             ? `server error (HTTP ${status.httpStatus})` : 'server error',
             'down');

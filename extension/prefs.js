@@ -592,12 +592,13 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         };
 
         const renderServers = () => {
-            // Remove rows through the group, not the widget. Two traps hit
-            // headlessly on GNOME 48 / libadwaita 1.7: GtkWidget.destroy()
-            // does not exist in this GJS build (the TypeError was swallowed
-            // and add/move/remove looked dead), and a bare unparent() desyncs
-            // the group's listbox so the next add() fails an insert_after
-            // assertion. AdwPreferencesGroup.remove() is the public way out.
+            // Remove rows through the group, not the widget. Two traps
+            // appear headlessly on GNOME 48 / libadwaita 1.7:
+            // GtkWidget.destroy() does not exist in this GJS build (the
+            // TypeError is swallowed, so add/move/remove look dead), and a
+            // bare unparent() desyncs the group's listbox so the next add()
+            // fails an insert_after assertion. AdwPreferencesGroup.remove()
+            // is the public way out.
             //
             // Capture which rows are open before the rebuild: Forget and the
             // proxy approval re-render while a server row may be expanded,

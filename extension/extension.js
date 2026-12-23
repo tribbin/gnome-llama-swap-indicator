@@ -148,8 +148,7 @@ export default class LlamaSwapIndicator extends Extension {
         this._configureButton = button;
     }
 
-    // Disconnect the row handlers, then remove the button. The rows
-    // are children of that button and go with it.
+    // Disconnect the row handlers, then remove the button.
     _destroyConfigureButton() {
         for (const [item, id] of this._handlers)
             item.disconnect(id);
