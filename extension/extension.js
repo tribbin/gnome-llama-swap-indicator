@@ -34,6 +34,7 @@ import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
 import { EventStream } from './js/stream.js';
 import { LogStream } from './js/logstream.js';
 import { logState } from './js/logstate.js';
+import { unloadChip, pruneUnloading } from './js/unloadstate.js';
 
 const NAME = 'llama-swap-indicator';
 
@@ -137,7 +138,11 @@ class ServerIndicator {
         this._openId = null;
         this._settingsId = null;
         this._stopped = false;
+        // _unloadPending serializes the unload POSTs (the shared session's
+        // timeout swap is only race-free with one in flight); _unloading marks
+        // the models whose chip reads "Unloading ..." until the server drops them.
         this._unloadPending = false;
+        this._unloading = new Set();
         this._sig = null;
         // Trusted-route gate state: _blocked is the rendered state (the
         // decision itself is re-resolved per poll, never cached);
@@ -429,12 +434,14 @@ class ServerIndicator {
             });
     }
 
-    // Unload one model by id, from its chip. Only ready models get a chip,
-    // and the status object is the single source for readiness (a separate
-    // cached model name would survive non-ready polls and go stale).
+    // Unload one model by id from its chip. The chip reads "Unloading ..."
+    // from the click until the server drops the model, the sharing toggle's
+    // pending-then-confirm pattern applied per model.
     _unloadModel(model) {
         if (!model || this._unloadPending)
             return;
+        this._unloading.add(model);
+        this._render();
         const url = `${this._serverUrl}/api/models/unload/` +
             encodeURIComponent(model);
         this._unloadPending = true;
@@ -442,19 +449,19 @@ class ServerIndicator {
         // poll timeout; the re-entry guard above blocks a racing second click.
         getKey(this._entry.keySlot, key => {
             if (this._stopped) {
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             // The gate applies to the unload POST like every other send: a
             // blocked entry gets no traffic and keeps the blocked state.
             const req = openRequest('POST', url, key, this._mgr.trustedHosts);
             if (this._refuseRoute(req.blocked)) {
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             if (!req.message) {
                 // unparseable server url; nothing sane to send
-                this._unloadPending = false;
+                this._abortUnload(model);
                 return;
             }
             const msg = req.message;
@@ -465,23 +472,47 @@ class ServerIndicator {
                     this._unloadPending = false;
                     // stop() can drop the session before this lands; only
                     // touch it while one is around
+                    let ok = true;
                     if (this._session) {
                         this._session.timeout = prev;
                         try {
                             this._session.send_and_read_finish(result);
+                            if (msg.get_status() < 200
+                                    || msg.get_status() >= 300)
+                                ok = false;
                         } catch (e) {
+                            ok = false;
                             logError(e, 'llama-swap-indicator unload');
                         }
                     }
+                    // Put the chip back if the unload did not take; a
+                    // successful one is confirmed by the model leaving.
+                    if (!ok)
+                        this._abortUnload(model);
                     if (!this._stopped)
-                        // Re-poll shortly after the unload so the rows
-                        // reflect it.
+                        // Re-poll so the rows reflect the unload.
                         this._mgr.addTimeout(1, () => {
                             this._pollOnce();
                             return false;
                         });
                 });
         });
+    }
+
+    // Clear a pending unload that could not be sent or did not take, so its
+    // chip returns to "Unload <model>" and the user can retry.
+    _abortUnload(model) {
+        this._unloadPending = false;
+        this._unloading.delete(model);
+        if (!this._stopped)
+            this._render();
+    }
+
+    _pruneUnloading() {
+        if (!this._unloading.size)
+            return;
+        this._unloading = pruneUnloading(this._status?.models || [],
+            this._unloading);
     }
 
     // ---- sharing control -------------------------------------------------
@@ -1066,6 +1097,7 @@ class ServerIndicator {
         if (!this._status.models.some(m => m.busy))
             this._liveSlots.clear();
         this._syncLog();
+        this._pruneUnloading();
         this._render();
         this._retuneHeartbeat();
     }
@@ -1084,6 +1116,7 @@ class ServerIndicator {
         if (!this._status.models.some(m => m.busy))
             this._liveSlots.clear();
         this._syncLog();
+        this._pruneUnloading();
         this._render();
         this._retuneHeartbeat();
         this._pollOnce();
@@ -1296,7 +1329,10 @@ class ServerIndicator {
         // Serialize the whole rows object: every field, present and future,
         // participates in the skip, so a new field cannot silently fail to
         // redraw. The rows are plain data; serialization is deterministic.
-        const sig = JSON.stringify(rows);
+        // The pending-unload set joins the signature because it changes how
+        // a chip renders without any change to the rows themselves.
+        const sig = JSON.stringify(rows)
+            + '|' + [...this._unloading].sort().join(',');
         if (sig === this._sig)
             return;
         this._sig = sig;
@@ -1359,28 +1395,30 @@ class ServerIndicator {
     // The wrapping row stays inert so only the chip highlights, and it never
     // emits 'activate', so the menu stays open on click.
     _makeUnloadChip(model, enabled) {
+        const { label: text, active } = unloadChip(model, enabled,
+            this._unloading.has(model));
         const item = new PopupMenu.PopupBaseMenuItem(
             { activate: false, can_focus: false, hover: false });
         item.track_hover = false;
         const chip = new St.BoxLayout({
-            style: enabled ? CHIP_STYLE : CHIP_DISABLED_STYLE,
-            reactive: enabled,
-            track_hover: enabled,
+            style: active ? CHIP_STYLE : CHIP_DISABLED_STYLE,
+            reactive: active,
+            track_hover: active,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
         const label = new St.Label({
-            text: `Unload ${model}`,
+            text,
             x_expand: true,
             y_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
         label.clutter_text.x_expand = true;
         label.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-        if (!enabled)
+        if (!active)
             label.style = CHIP_DISABLED_LABEL_STYLE;
         chip.add_child(label);
-        if (enabled) {
+        if (active) {
             const click = new Clutter.ClickAction({ enabled: true });
             click.connect('clicked', () => this._unloadModel(model));
             chip.add_action(click);
