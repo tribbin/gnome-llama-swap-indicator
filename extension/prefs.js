@@ -266,7 +266,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // The plaintext and certificate tints, and the blocked marking.
             // The expander row's title label carries the `title` class
             // inside the row's header, which is what the gray scopes to;
-            // #9a9996 is the theme's insensitive text color.
+            // #9a9996 is a legacy GTK gray that reads as dimmed on light
+            // and dark alike.
             const warnTintCss = new Gtk.CssProvider();
             warnTintCss.load_from_string(
                 '.plaintext-warning { color: #cd9309; }'

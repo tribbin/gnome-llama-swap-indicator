@@ -1,4 +1,4 @@
-// One SSE connection to a llama-swap server. extension.js applies the
+// One SSE connection to a llama-swap server. The StatusController applies
 // snapshots. A silent death has no error and no EOF, so the session timeout
 // cancels the read and the reconnect resyncs.
 //
@@ -46,7 +46,7 @@ export class EventStream {
         this._capReported = false;
     }
 
-    // Whether the connection is open right now. extension.js uses this to
+    // Whether the connection is open right now. The poll loop uses this to
     // decide between the slow backstop poll and the configured interval.
     get healthy() {
         return this._healthy;
@@ -98,7 +98,7 @@ export class EventStream {
             const req = openRequest('GET', this._url, key,
                 this._opts.trustedHosts);
             if (req.blocked) {
-                // The indicator renders the block and restarts this stream
+                // The controller renders the block and restarts this stream
                 // when the route is allowed again. Do not reconnect meanwhile.
                 if (this._opts.onBlocked)
                     this._opts.onBlocked(req.blocked);

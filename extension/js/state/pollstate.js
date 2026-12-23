@@ -1,5 +1,5 @@
 // Poll-state derivation: plain data in, plain data out, no shell imports,
-// so the gjs harness can load this module. extension.js keeps the IO.
+// so the gjs harness can load this module. The IO lives in js/io/.
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
 // { kind: 'error', status }, { kind: 'idle' }, or { kind: 'models',
