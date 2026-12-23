@@ -23,6 +23,7 @@ import { blockDecision, hostFromUrl, isTrusted, trustDialogCopy,
     from '../state/trust.js';
 import { openRequest, tlsPeerState, tlsObservation, classifyTlsFailure }
     from '../io/route.js';
+import { ProxyRecordCache, TlsRecordCache } from '../io/observations.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from '../io/sharing.js';
 import { runningInfo, httpStatusInfo, metricsInfo, nextStatus,
@@ -138,24 +139,27 @@ export class ServerIndicator {
         this._unloading = new Set();
         this._sig = null;
         // Trusted-route gate state: _blocked is the rendered state (the
-        // decision itself is re-resolved per poll, never cached);
-        // _proxyRecorded shadows the reported-proxy-hosts entry this
-        // indicator last wrote, so only real transitions touch dconf.
+        // decision itself is re-resolved per poll, never cached); the
+        // observation caches own the dconf shadows, so only real
+        // transitions touch dconf.
         this._blocked = false;
-        this._proxyRecorded = undefined;
-        this._loggedProxyHosts = new Set();
+        this._proxyCache = new ProxyRecordCache(
+            () => readReportedProxyHosts(this._mgr.path),
+            map => writeReportedProxyHosts(this._mgr.path, map),
+            entry.id);
         // Certificate-gate state: _blockedKind tells the two gates apart
         // (the plaintext block lifts in place when the key is removed; the
         // certificate block lifts only on a rebuild, because re-evaluating
         // it needs a fresh handshake). _tlsLastErrors is the certificate
         // flags of the last observed /running handshake, and _tlsIssue the
         // details of the block that tripped it, for the approval dialog.
-        // _tlsRecorded shadows the last tls-observations record this
-        // indicator wrote (serialized), so only real changes touch dconf.
         this._blockedKind = 'plain';
         this._tlsLastErrors = null;
         this._tlsIssue = null;
-        this._tlsRecorded = undefined;
+        this._tlsCache = new TlsRecordCache(
+            () => readTlsObservations(this._mgr.path),
+            map => writeTlsObservations(this._mgr.path, map),
+            entry.id);
         this._loggedRedirectHosts = new Set();
         // Polling: the gate tags attempts and supersedes them when a
         // snapshot applies; the heartbeat keeps the loop alive; the last
@@ -771,61 +775,12 @@ export class ServerIndicator {
 
     // ---- trusted-route gate ----------------------------------------------
 
-    // Keep the reported-proxy observation cache in sync with what the server
-    // currently reports: host when an untrusted proxy was skipped, null when
-    // it reports none (no model, trusted proxy, or no key). The first call
-    // adopts whatever an earlier run recorded, so a stale entry is kept or
-    // cleared correctly instead of lingering; after that only real
-    // transitions read or write dconf.
     _syncProxyRecord(host) {
-        if (this._proxyRecorded === undefined) {
-            const map = readReportedProxyHosts(this._mgr.path);
-            this._proxyRecorded = typeof map[this._entry.id] === 'string'
-                ? map[this._entry.id] : null;
-        }
-        if (host === this._proxyRecorded)
-            return;
-        const prev = this._proxyRecorded;
-        this._proxyRecorded = host;
-        const map = readReportedProxyHosts(this._mgr.path);
-        if (host) {
-            map[this._entry.id] = host;
-            // One journal line per host: a skipped proxy is actionable,
-            // not a per-poll diagnostic.
-            if (!this._loggedProxyHosts.has(host)) {
-                this._loggedProxyHosts.add(host);
-                this._log(`skipping untrusted proxy host ${host}; `
-                    + 'approve the route in the settings');
-            }
-        } else if (typeof prev === 'string') {
-            delete map[this._entry.id];
-        } else {
-            return;   // nothing was recorded; no write needed
-        }
-        writeReportedProxyHosts(this._mgr.path, map);
+        this._proxyCache.sync(host, msg => this._log(msg));
     }
 
-    // The TLS observation cache: record this entry's last observed
-    // certificate state so the settings row can show the same warning and
-    // approval dialog the menu shows. Best-effort like the proxy record:
-    // write only when the record changes (flags, presenting host, or the
-    // certificate details), which also rewrites a record left in an
-    // older shape; a record for a removed entry is invisible because
-    // prefs builds rows from the server list.
     _syncTlsRecord(flags, cert, host) {
-        if (this._tlsRecorded === undefined) {
-            const map = readTlsObservations(this._mgr.path);
-            const rec = map[this._entry.id];
-            this._tlsRecorded = rec ? JSON.stringify(rec) : null;
-        }
-        const record = tlsObservation(flags, cert, host);
-        const json = JSON.stringify(record);
-        if (json === this._tlsRecorded)
-            return;
-        this._tlsRecorded = json;
-        const map = readTlsObservations(this._mgr.path);
-        map[this._entry.id] = record;
-        writeTlsObservations(this._mgr.path, map);
+        this._tlsCache.sync(flags, cert, host);
     }
 
     // One journal line per host per indicator: a route that redirects
