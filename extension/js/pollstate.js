@@ -2,14 +2,13 @@
 // so the gjs harness can load this module. extension.js keeps the IO.
 // The poll result ("info") is one of: { kind: 'unconfigured' },
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
-// { kind: 'error', status }, { kind: 'idle' }, { kind: 'loading', model },
-// { kind: 'unloading', model },
-// { kind: 'ready', model, proxy, metrics } (metrics null when unreachable).
+// { kind: 'error', status }, { kind: 'idle' }, or { kind: 'models',
+// models }, one sorted entry per running model.
 
-// The /running response body to { kind, model, proxy }, or null when it does
-// not parse. An empty or missing running array is idle; the first entry
-// decides loading, unloading or ready. Model and proxy normalise to strings
-// so a malformed entry cannot throw further down the poll chain.
+// The /running body to { kind: 'idle' } or { kind: 'models', models }, or
+// null when it does not parse. Every running entry is kept and sorted by id,
+// so a ready model cannot hide another; fields normalise to strings so a
+// malformed entry cannot throw.
 export function runningInfo(body) {
     // Guard before parsing: JSON.parse(null) would coerce to the string
     // "null" and parse, which is not a real response body.
@@ -24,14 +23,17 @@ export function runningInfo(body) {
     const running = (data && Array.isArray(data.running)) ? data.running : [];
     if (!running.length)
         return { kind: 'idle' };
-    const m = running[0] || {};
-    const model = typeof m.model === 'string' ? m.model : '';
-    if (m.state === 'stopping')
-        return { kind: 'unloading', model };
-    if (m.state !== 'ready')
-        return { kind: 'loading', model };
-    const proxy = typeof m.proxy === 'string' ? m.proxy : '';
-    return { kind: 'ready', model, proxy };
+    const models = [];
+    for (const entry of running) {
+        const m = entry || {};
+        const model = typeof m.model === 'string' ? m.model : '';
+        const kind = m.state === 'stopping' ? 'unloading'
+            : m.state === 'ready' ? 'ready' : 'loading';
+        const proxy = typeof m.proxy === 'string' ? m.proxy : '';
+        models.push({ model, kind, proxy });
+    }
+    models.sort(byModelId);
+    return { kind: 'models', models };
 }
 
 // An HTTP response status to the poll info it dictates: 401 and 403 are
@@ -68,87 +70,102 @@ export function metricsInfo(text) {
     };
 }
 
-// The status object for one poll, given the previous status and the poll
-// result. The activity tracker (counter model, last counter total, last
-// observed growth) lives on the status object, carried forward through prev.
-//
-// Gap handling: any poll that cannot attribute activity precisely (down,
-// auth failure, no model, loading, ready with metrics unreachable) resets
-// the tracker, so counters that grew during the gap are not stamped "last
-// activity just now"; the first readable poll after the gap starts fresh.
-export function nextStatus(prev, info, nowSec) {
-    const p = prev || {};
-    const status = {
-        kind: info.kind,
-        model: info.model !== undefined ? info.model : null,
-        url: info.url !== undefined ? info.url : null,
-        // the HTTP code for an error status, null for every other kind
-        httpStatus: info.kind === 'error' && info.status !== undefined
-            ? info.status : null,
+// One running model's status entry. `pm` is the previous entry for the same
+// model id (null when new); its activity tracker carries through. Only a
+// still-ready model with readable metrics keeps busy, phase, rate and the
+// tracker; anything else starts fresh, so a gap cannot stamp stale activity.
+function nextModelStatus(pm, entry, nowSec) {
+    const m = {
+        model: entry.model,
+        kind: entry.kind,
+        proxy: entry.proxy !== undefined ? entry.proxy : '',
         metrics: null,
         busy: false,
         phase: null,
         rate: null,
         rateAt: null,
-        // activity tracker, carried forward from prev:
-        counterModel: null,
         counter: null,
         lastActive: null,
-        now: nowSec,
     };
-    if (info.kind !== 'ready')
-        return status;
-    status.metrics = info.metrics || null;
-    if (!status.metrics)
-        return status;   // metrics unreachable: tracker reset (the gap case)
-    const m = status.metrics;
-    status.busy = m.processing > 0 || m.deferred > 0;
-    if (status.busy) {
+    if (entry.kind !== 'ready')
+        return m;
+    m.metrics = entry.metrics || null;
+    if (!m.metrics)
+        return m;   // metrics unreachable: tracker reset (the gap case)
+    const met = m.metrics;
+    m.busy = met.processing > 0 || met.deferred > 0;
+    if (m.busy) {
         // A new busy period starts in prefill. The first generation counter
         // increase switches to decode. Never compare across a model change,
         // a counter reset or an unreadable metrics gap.
-        const sameRequest = p.kind === 'ready' && p.busy
-            && p.model === info.model && p.metrics;
-        status.phase = sameRequest ? p.phase
-            : m.processing > 0 ? 'prefill' : 'waiting';
-        if (sameRequest && m.tokensPredicted < p.metrics.tokensPredicted) {
+        const sameRequest = pm && pm.kind === 'ready' && pm.busy && pm.metrics;
+        m.phase = sameRequest ? pm.phase
+            : met.processing > 0 ? 'prefill' : 'waiting';
+        if (sameRequest && met.tokensPredicted < pm.metrics.tokensPredicted) {
             // A backend reset under the same model: discard the old rate.
-            status.phase = m.processing > 0 ? 'prefill' : 'waiting';
-        } else if (sameRequest && m.tokensPredicted > p.metrics.tokensPredicted) {
-            status.phase = 'generating';
-            const seconds = m.predictedSeconds - p.metrics.predictedSeconds;
-            if (seconds > 0 && m.predictedSeconds >= p.metrics.predictedSeconds) {
-                status.rate = (m.tokensPredicted - p.metrics.tokensPredicted) / seconds;
-                status.rateAt = nowSec;
+            m.phase = met.processing > 0 ? 'prefill' : 'waiting';
+        } else if (sameRequest && met.tokensPredicted > pm.metrics.tokensPredicted) {
+            m.phase = 'generating';
+            const seconds = met.predictedSeconds - pm.metrics.predictedSeconds;
+            if (seconds > 0 && met.predictedSeconds >= pm.metrics.predictedSeconds) {
+                m.rate = (met.tokensPredicted - pm.metrics.tokensPredicted) / seconds;
+                m.rateAt = nowSec;
             }
-        } else if (sameRequest && p.phase === 'generating'
-                   && p.rateAt !== null && nowSec - p.rateAt < 10) {
-            status.rate = p.rate;
-            status.rateAt = p.rateAt;
+        } else if (sameRequest && pm.phase === 'generating'
+                   && pm.rateAt !== null && nowSec - pm.rateAt < 10) {
+            m.rate = pm.rate;
+            m.rateAt = pm.rateAt;
         }
     }
-    const activity = m.tokensPredicted + m.promptTokens;
-    if (p.counterModel !== info.model
-            || (p.counter !== null && p.counter !== undefined
-                && activity < p.counter)) {
-        // New model (or first readable poll), or a counter regression under
-        // the same model: a backend restart resets llama.cpp's cumulative
-        // counters, and keeping the old lastActive would age a stale value
-        // past a fresh generation. Start the tracker here.
-        status.counter = activity;
-        status.lastActive = null;
-    } else if (p.counter !== null && p.counter !== undefined
-               && activity > p.counter) {
+    const activity = met.tokensPredicted + met.promptTokens;
+    if (!pm || (pm.counter !== null && pm.counter !== undefined
+            && activity < pm.counter)) {
+        // First poll, or a counter regression (a backend restart resets
+        // llama.cpp's counters): start the tracker, never age a stale value.
+        m.counter = activity;
+        m.lastActive = null;
+    } else if (pm.counter !== null && pm.counter !== undefined
+               && activity > pm.counter) {
         // Same model and the counters grew: activity happened just now.
-        status.counter = activity;
-        status.lastActive = nowSec;
+        m.counter = activity;
+        m.lastActive = nowSec;
     } else {
         // Same model, no growth: keep whatever was known.
-        status.counter = activity;
-        status.lastActive = p.lastActive !== undefined ? p.lastActive : null;
+        m.counter = activity;
+        m.lastActive = pm.lastActive !== undefined ? pm.lastActive : null;
     }
-    status.counterModel = info.model;
+    return m;
+}
+
+// The status for one poll, given the previous status and the poll result.
+// A 'models' result carries one entry per running model, sorted by model
+// id; every other kind carries an empty list.
+export function nextStatus(prev, info, nowSec) {
+    const p = prev || {};
+    const status = {
+        kind: info.kind,
+        url: info.url !== undefined ? info.url : null,
+        // the HTTP code for an error status, null for every other kind
+        httpStatus: info.kind === 'error' && info.status !== undefined
+            ? info.status : null,
+        models: [],
+        now: nowSec,
+    };
+    if (info.kind !== 'models')
+        return status;
+    const prevModels = Array.isArray(p.models) ? p.models : [];
+    status.models = info.models.map(entry => nextModelStatus(
+        prevModels.find(x => x && x.model === entry.model) || null,
+        entry, nowSec));
+    // The menu shows one block per model in model-id order. Both info
+    // producers sort already; sorting here keeps the guarantee in the
+    // state machine itself.
+    status.models.sort(byModelId);
     return status;
+}
+
+function byModelId(a, b) {
+    return a.model < b.model ? -1 : a.model > b.model ? 1 : 0;
 }
 
 // A copy of the status with `now` refreshed and nothing else touched, for
@@ -161,17 +178,32 @@ export function touch(status, nowSec) {
 }
 
 // The status for one applied stream snapshot. The snapshot carries no
-// metrics or proxy: repeating the displayed ready model keeps that
-// model's metrics, busy state and tracker, so a repeat cannot blank live
-// figures; anything else starts fresh under nextStatus's gap rules.
+// metrics or proxy: a repeat of a still-ready model keeps that model's
+// metrics, busy state and tracker, so a repeat cannot blank live figures;
+// anything else starts fresh under nextModelStatus's rules.
 export function nextStreamStatus(prev, info, nowSec) {
     const p = prev || {};
-    if (info.kind === 'ready' && p.kind === 'ready'
-            && p.model === info.model)
-        return nextStatus(p, {
-            kind: 'ready', model: info.model, metrics: p.metrics,
-        }, nowSec);
-    return nextStatus(p, info, nowSec);
+    if (info.kind !== 'models')
+        return nextStatus(p, info, nowSec);
+    const prevModels = Array.isArray(p.models) ? p.models : [];
+    const models = info.models.map(entry => {
+        const pm = prevModels.find(x => x && x.model === entry.model)
+            || null;
+        if (entry.kind === 'ready' && pm && pm.kind === 'ready')
+            return nextModelStatus(pm, {
+                model: entry.model, kind: 'ready',
+                proxy: pm.proxy, metrics: pm.metrics,
+            }, nowSec);
+        return nextModelStatus(null, entry, nowSec);
+    });
+    models.sort(byModelId);
+    return {
+        kind: 'models',
+        url: p.url !== undefined ? p.url : null,
+        httpStatus: null,
+        models,
+        now: nowSec,
+    };
 }
 
 // The poll interval for one heartbeat tick: 3 s while busy or unloading,
@@ -226,8 +258,8 @@ export function idleText(lastActive, nowSec) {
     return `idle (${Math.floor(s / 3600)}h)`;
 }
 
-function rows(nameLine, statusLine, icon, unloadable, sessionRows = null) {
-    return { nameLine, statusLine, icon, unloadable, sessionRows };
+function rows(nameLine, statusLine, icon) {
+    return { nameLine, statusLine, icon };
 }
 
 // One menu row's text for a single live session: the prefill percentage, or
@@ -242,86 +274,110 @@ function sessionText(entry) {
         ? `${entry.rate.toFixed(1)} tok/s` : 'generating';
 }
 
-// The render: everything the menu shows for one status, plus the icon state
-// (idle, down, loading, ready, busy) and whether "Unload model" is enabled.
-// live is an array of per-slot live signals ({ model, phase, progress, rate,
-// at }); with two or more fresh slots the return carries sessionRows and the
-// caller shows one row per session, hiding the status line.
+// The busy status line for one ready model, plus per-slot rows when two or
+// more fresh slots are live. Recent log lines give progress and rate
+// immediately; metrics are the fallback.
+function busyRender(m, nowSec, live) {
+    const entries = live || [];
+    const fresh = entries.filter(e => e && e.model === m.model
+        && nowSec - e.at < 10 && nowSec >= e.at);
+    if (fresh.length >= 2) {
+        // One row per session; the renderer shows these and drops the
+        // joined status line.
+        const texts = fresh.map(sessionText);
+        return { statusLine: texts.join(' + '), sessionRows: texts };
+    }
+    // Prefill completion is a one-way transition for this slot: its
+    // marker must not expire back to prefill if the next decode-speed
+    // log line is late.
+    const entry = fresh[0] || entries
+        .filter(e => e && e.model === m.model)
+        .sort((a, b) => b.at - a.at)[0] || null;
+    const phase = entry && entry.phase === 'generating' ? 'generating'
+        : fresh.length === 1 ? entry.phase : m.phase;
+    const rate = fresh.length === 1 && entry.phase === 'generating'
+        && entry.rate > 0 ? entry.rate : m.rate;
+    if (phase === 'prefill')
+        return {
+            statusLine: fresh.length === 1
+                && typeof entry.progress === 'number'
+                ? `pre-filling ${Math.round(entry.progress * 100)}%`
+                : 'pre-filling',
+            sessionRows: null,
+        };
+    if (phase === 'waiting')
+        return { statusLine: 'waiting', sessionRows: null };
+    return {
+        statusLine: rate > 0 && Number.isFinite(rate)
+            ? `generating ${rate.toFixed(1)} tok/s` : 'generating',
+        sessionRows: null,
+    };
+}
+
+// The render for the running models: one block per model, sorted by id,
+// the same shape for one or many. Each header reads "Name: model"; the
+// block carries its status line and an `unloadable` flag (true only while
+// ready). The icon follows the set: busy beats loading beats ready.
+function multiModelRows(status, models, name, live) {
+    const header = m => `${name}: ${m.model || '(no model)'}`;
+    const blocks = models.map(m => {
+        if (m.kind === 'loading')
+            return { model: m.model, header: header(m), statusLine: 'loading',
+                unloadable: false, sessionRows: null };
+        if (m.kind === 'unloading')
+            return { model: m.model, header: header(m), statusLine: 'unloading',
+                unloadable: false, sessionRows: null };
+        if (!m.metrics)
+            return { model: m.model, header: header(m), statusLine: 'unknown',
+                unloadable: Boolean(m.model), sessionRows: null };
+        if (m.busy) {
+            const r = busyRender(m, status.now, live);
+            return { model: m.model, header: header(m), statusLine: r.statusLine,
+                unloadable: Boolean(m.model), sessionRows: r.sessionRows };
+        }
+        return { model: m.model, header: header(m),
+            statusLine: idleText(m.lastActive, status.now),
+            unloadable: Boolean(m.model), sessionRows: null };
+    });
+    let icon = 'ready';
+    if (models.some(m => m.kind === 'ready' && m.busy))
+        icon = 'busy';
+    else if (models.some(m => m.kind !== 'ready'))
+        icon = 'loading';
+    return { blocks, icon };
+}
+
+// The render: everything the menu shows for one status, plus the icon.
+// Running models render as { blocks, icon }, one block per model; every
+// other kind renders as one row { nameLine, statusLine, icon }.
 export function statusRows(status, name, live = null) {
-    const model = status.model;
-    const nameLine = `${name}: ${model || '(no model)'}`;
     switch (status.kind) {
     case 'unconfigured':
-        return rows(nameLine, 'not configured', 'idle', false);
+        return rows(`${name}: (no model)`, 'not configured', 'idle');
     case 'bad-url':
-        return rows(nameLine, 'invalid URL', 'down', false);
+        return rows(`${name}: (no model)`, 'invalid URL', 'down');
     case 'down':
-        return rows(nameLine, 'down: not answering', 'down', false);
+        return rows(`${name}: (no model)`, 'down: not answering', 'down');
     case 'auth':
-        return rows(nameLine, 'auth failed', 'down', false);
+        return rows(`${name}: (no model)`, 'auth failed', 'down');
     case 'error':
         // A non-2xx /running answer, reported as it is instead of the
         // calm idle a broken server used to render as.
-        return rows(nameLine, status.httpStatus
+        return rows(`${name}: (no model)`, status.httpStatus
             ? `server error (HTTP ${status.httpStatus})` : 'server error',
-            'down', false);
+            'down');
     case 'idle':
-        return rows(nameLine, 'idle', 'idle', false);
-    case 'loading':
-        return rows(nameLine, 'loading', 'loading', false);
-    case 'unloading':
-        // The five-icon set has no unload state: the transition icon
-        // carries the honest row until an authoritative idle arrives.
-        return rows(nameLine, 'unloading', 'loading', false);
-    case 'ready': {
-        if (!status.metrics) {
-            return rows(nameLine, 'unknown', 'ready', Boolean(model));
-        }
-        let statusLine = idleText(status.lastActive, status.now);
-        if (status.busy) {
-            // Recent log lines give progress and a rolling tok/s immediately.
-            // Metrics are the fallback when the log endpoint is unavailable.
-            // Live state is per slot (parallel sessions are parallel slots),
-            // so live is an array of { model, phase, progress, rate, at }.
-            const entries = live || [];
-            const fresh = entries.filter(e => e && e.model === model
-                && status.now - e.at < 10 && status.now >= e.at);
-            if (fresh.length >= 2) {
-                // One row per session; the caller hides the status row, whose
-                // joined text serves the tooltip only.
-                const texts = fresh.map(sessionText);
-                return rows(nameLine, texts.join(' + '), 'busy',
-                    Boolean(model), texts);
-            }
-            // Prefill completion is a one-way transition for this slot: its
-            // marker must not expire back to prefill if the next decode-speed
-            // log line is late.
-            const entry = fresh[0] || entries
-                .filter(e => e && e.model === model)
-                .sort((a, b) => b.at - a.at)[0] || null;
-            const phase = entry && entry.phase === 'generating' ? 'generating'
-                : fresh.length === 1 ? entry.phase : status.phase;
-            const rate = fresh.length === 1 && entry.phase === 'generating'
-                && entry.rate > 0 ? entry.rate : status.rate;
-            if (phase === 'prefill') {
-                statusLine = fresh.length === 1
-                    && typeof entry.progress === 'number'
-                    ? `pre-filling ${Math.round(entry.progress * 100)}%`
-                    : 'pre-filling';
-            } else if (phase === 'waiting') {
-                statusLine = 'waiting';
-            } else {
-                statusLine = rate > 0 && Number.isFinite(rate)
-                    ? `generating ${rate.toFixed(1)} tok/s` : 'generating';
-            }
-        }
-        return rows(nameLine, statusLine, status.busy ? 'busy' : 'ready',
-            Boolean(model));
+        return rows(`${name}: (no model)`, 'idle', 'idle');
+    case 'models': {
+        const models = status.models || [];
+        if (!models.length)
+            return rows(`${name}: (no model)`, 'idle', 'idle');
+        return multiModelRows(status, models, name, live);
     }
     default:
         // Unreachable with the kinds this module produces. Treat an unknown
         // kind as down rather than throwing, so a future kind cannot kill
         // the poll chain.
-        return rows(nameLine, 'down: not answering', 'down', false);
+        return rows(`${name}: (no model)`, 'down: not answering', 'down');
     }
 }
