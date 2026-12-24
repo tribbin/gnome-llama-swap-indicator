@@ -1,0 +1,286 @@
+# Dutch translations for the llama-swap indicator package.
+# This file is distributed under the same license as the llama-swap
+# indicator package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/issues\n"
+"PO-Revision-Date: 2026-12-24 22:10+0100\n"
+"Last-Translator: Robin van Westrenen <tribbin+github@gmail.com>\n"
+"Language-Team: Dutch <https://github.com/tribbin/gnome-llama-swap-indicator>\n"
+"Language: nl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Add server…"
+msgstr "Server toevoegen…"
+
+msgid "Settings"
+msgstr "Instellingen"
+
+msgid "Sharing: allowed"
+msgstr "Delen: toegestaan"
+
+msgid "Sharing: blocked"
+msgstr "Delen: geblokkeerd"
+
+msgid "Sharing: unknown"
+msgstr "Delen: onbekend"
+
+msgid "Certificate not trusted (%s).\nThis route needs your approval."
+msgstr "Certificaat niet vertrouwd (%s).\nDeze route heeft goedkeuring nodig."
+
+msgid "idle"
+msgstr "inactief"
+
+msgid "idle (%dm)"
+msgstr "inactief (%dm)"
+
+msgid "idle (%dh)"
+msgstr "inactief (%du)"
+
+msgid "pre-filling"
+msgstr "prefillen"
+
+msgid "tok/s"
+msgstr "tok/s"
+
+msgid "generating"
+msgstr "genereren"
+
+msgid "waiting"
+msgstr "in behandeling"
+
+msgid "(no model)"
+msgstr "(geen model)"
+
+msgid "loading"
+msgstr "laden"
+
+msgid "unloading"
+msgstr "ontladen"
+
+msgid "unknown"
+msgstr "onbekend"
+
+msgid "not configured"
+msgstr "niet geconfigureerd"
+
+msgid "invalid URL"
+msgstr "ongeldige URL"
+
+msgid "down: not answering"
+msgstr "offline: reageert niet"
+
+msgid "auth failed"
+msgstr "authenticatie mislukt"
+
+msgid "server error (HTTP %d)"
+msgstr "serverfout (HTTP %d)"
+
+msgid "server error"
+msgstr "serverfout"
+
+msgid "Trusting a server also means trusting its owner: the server can send your key to another host."
+msgstr "Een server vertrouwen betekent ook zijn eigenaar vertrouwen: de server kan je sleutel naar een andere host sturen."
+
+msgid "Trust the route to %s?"
+msgstr "De route naar %s vertrouwen?"
+
+msgid "Plain HTTP sends your API key unencrypted: anyone on the route can take the key and use the AI server under your name."
+msgstr "Platte HTTP verzendt je API-sleutel onversleuteld: iedereen op de route kan de sleutel bemachtigen en de AI-server onder jouw naam gebruiken."
+
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr "Keur alleen routes goed die je zelf beheert of vertrouwt, zoals een lokaal netwerk of VPN."
+
+msgid "I trust this route to %s"
+msgstr "Ik vertrouw deze route naar %s"
+
+msgid "Certificate expired"
+msgstr "Certificaat verlopen"
+
+msgid "Hostname mismatch"
+msgstr "Hostnaam komt niet overeen"
+
+msgid "Certificate not yet valid"
+msgstr "Certificaat nog niet geldig"
+
+msgid "Certificate revoked"
+msgstr "Certificaat ingetrokken"
+
+msgid "Insecure certificate"
+msgstr "Onveilig certificaat"
+
+msgid "Certificate problem"
+msgstr "Certificaatprobleem"
+
+msgid "it is self-signed or issued by a private CA, like a Tailscale or homelab setup"
+msgstr "het is zelfondertekend of afkomstig van een private CA, zoals een homelab-opstelling"
+
+msgid "it has expired"
+msgstr "het is verlopen"
+
+msgid "its hostname does not match the certificate"
+msgstr "de hostnaam komt niet overeen met het certificaat"
+
+msgid "it is not yet valid"
+msgstr "het is nog niet geldig"
+
+msgid "it has been revoked"
+msgstr "het is ingetrokken"
+
+msgid "the system flags it as insecure"
+msgstr "het systeem markeert het als onveilig"
+
+msgid "the system does not say why"
+msgstr "het systeem zegt niet waarom"
+
+msgid "Certificate"
+msgstr "Certificaat"
+
+msgid "Issued by"
+msgstr "Uitgegeven door"
+
+msgid "Valid until"
+msgstr "Geldig tot"
+
+msgid "Trust the certificate for %s?"
+msgstr "Het certificaat voor %s vertrouwen?"
+
+msgid "The system trust store does not verify this certificate: %s. The connection stays encrypted, but anyone on the route could impersonate the server and read or alter your traffic, including your API key."
+msgstr "De vertrouwensopslag van het systeem verifieert dit certificaat niet: %s. De verbinding blijft versleuteld, maar iemand op de route kan zich voordoen als de server en je verkeer lezen of wijzigen, inclusief je API-sleutel."
+
+msgid "Approving trusts whatever certificate this host presents, until you forget it, and also allows plain-HTTP routes to this host: both gates share one trusted list. Only approve hosts you control or trust, such as a LAN, VPN or Tailscale network."
+msgstr "Goedkeuren betekent dat je het certificaat vertrouwt dat deze host presenteert, tot je het vergeet, en het staat ook platte-HTTP-routes naar deze host toe: beide poorten delen één vertrouwde lijst. Keur alleen hosts goed die je zelf beheert of vertrouwt, zoals een lokaal netwerk of over je eigen VPN."
+
+msgid "I trust this host's certificate"
+msgstr "Ik vertrouw het certificaat van deze host"
+
+msgid "Unloading ..."
+msgstr "Ontladen ..."
+
+msgid "Unload %s"
+msgstr "%s ontladen"
+
+msgid "Cancel"
+msgstr "Annuleren"
+
+msgid "Unencrypted"
+msgstr "Onversleuteld"
+
+msgid "Approve route"
+msgstr "Route goedkeuren"
+
+msgid "Open Web UI"
+msgstr "Web UI openen"
+
+msgid "This unencrypted network route needs your approval."
+msgstr "Deze onversleutelde netwerkroute heeft goedkeuring nodig."
+
+msgid "Server URL"
+msgstr "Server-URL"
+
+msgid "Block sharing"
+msgstr "Delen blokkeren"
+
+msgid "Allow sharing"
+msgstr "Delen toestaan"
+
+msgid "Sharing: command failed"
+msgstr "Delen: commando mislukt"
+
+msgid "Sharing: allowing..."
+msgstr "Delen: wordt toegestaan..."
+
+msgid "Sharing: blocking..."
+msgstr "Delen: wordt geblokkeerd..."
+
+msgid "Add server"
+msgstr "Server toevoegen"
+
+msgid "Servers"
+msgstr "Servers"
+
+msgid "One panel icon per enabled server, in this order. Drag the handle on the left to reorder."
+msgstr "Eén paneelpictogram per ingeschakelde server, in onderstaande volgorde. Sleep de greep aan de linkerkant om te herordenen."
+
+msgid "Review and approve this HTTPS certificate"
+msgstr "Controleer en keur dit HTTPS-certificaat goed"
+
+msgid "Review and approve this plain-HTTP route"
+msgstr "Controleer en keur deze platte-HTTP-route goed"
+
+msgid "New server"
+msgstr "Nieuwe server"
+
+msgid "Drag to reorder"
+msgstr "Slepen om te herordenen"
+
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr "Platte HTTP verzendt de API-sleutel en prompts onversleuteld."
+
+msgid "The server's HTTPS certificate is not verified by the system trust store."
+msgstr "Het HTTPS-certificaat van de server is niet geverifieerd door de vertrouwensopslag van het systeem."
+
+msgid "Show a panel icon and poll this server"
+msgstr "Toon een paneelpictogram en controleer deze server periodiek"
+
+msgid "Remove server"
+msgstr "Server verwijderen"
+
+msgid "Name"
+msgstr "Naam"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Server reports a proxy at %s, not trusted"
+msgstr "Server meldt een proxy op %s, niet vertrouwd"
+
+msgid "The metrics fetch through that proxy would send the API key there, so it stays blocked. Approve the host to allow it."
+msgstr "Het ophalen van metrics via die proxy zou de API-sleutel daarheen sturen, dus die blijft geblokkeerd. Keur de host goed om het toe te staan."
+
+msgid "Approve"
+msgstr "Goedkeuren"
+
+msgid "Review and approve the proxy host %s"
+msgstr "Controleer en keur de proxyhost %s goed"
+
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr "Server \"%s\" meldt deze host als zijn metrics-proxy (%s)."
+
+msgid "Sharing control (optional)"
+msgstr "Delen beheren (optioneel)"
+
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr "Scripts die het menu uitvoert om toegang tot deze server toe te staan, te blokkeren en te controleren."
+
+msgid "Allow command"
+msgstr "Commando om toe te staan"
+
+msgid "Block command"
+msgstr "Commando om te blokkeren"
+
+msgid "Status command"
+msgstr "Commando voor status"
+
+msgid "Trusted hosts"
+msgstr "Vertrouwde hosts"
+
+msgid "Hosts you approved even though the system cannot verify the route: plain-HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An entry on an unapproved host is blocked until you approve it (plain HTTP only when it would carry an API key)."
+msgstr "Hosts die je hebt goedgekeurd hoewel het systeem de route niet kan verifiëren: platte-HTTP-hosts en HTTPS-hosts met een zelfondertekend of private-CA-certificaat. Een vermelding op een niet-goedgekeurde host is geblokkeerd tot je die goedkeurt (platte HTTP alleen wanneer die een API-sleutel zou meevoeren)."
+
+msgid "Forget"
+msgstr "Vergeten"
+
+msgid "Remove this host from the trusted list"
+msgstr "Verwijder deze host van de vertrouwde lijst"
+
+msgid "API key"
+msgstr "API-sleutel"
+
+msgid "Not saved: the keyring is unavailable"
+msgstr "Niet opgeslagen: het sleutelbos is niet beschikbaar"

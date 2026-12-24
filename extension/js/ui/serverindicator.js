@@ -6,7 +6,9 @@
 
 import { displayName } from '../io/config.js';
 import { hostFromUrl, trustDialogCopy, tlsTrustDialogCopy,
-         OWNER_TRUST_NOTE } from '../state/trust.js';
+         ownerTrustNote } from '../state/trust.js';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { showTrustDialog } from './dialogs.js';
 import { SharingControl } from './sharingcontrol.js';
 import { IndicatorView } from './indicatorview.js';
@@ -87,8 +89,8 @@ export class ServerIndicator {
         if (!host)
             return;
         showTrustDialog(
-            trustDialogCopy(host, `Server URL: ${this._serverUrl}`,
-                OWNER_TRUST_NOTE),
+            trustDialogCopy(host, `${_('Server URL')}: ${this._serverUrl}`,
+                _, ownerTrustNote(_)),
             () => this._controller.addTrustedHost(host));
     }
 
@@ -103,11 +105,11 @@ export class ServerIndicator {
         // The shared trusted list: the certificate endorsement and the
         // plaintext approval are one host-level vouch.
         showTrustDialog(
-            tlsTrustDialogCopy(host, `Server URL: ${this._serverUrl}`,
+            tlsTrustDialogCopy(host, `${_('Server URL')}: ${this._serverUrl}`,
                 { subject: issue.subject || null,
                   issuer: issue.issuer || null,
                   notAfter: issue.notAfter || null },
-                issue.reason),
+                issue.reason, _),
             () => this._controller.addTrustedHost(host));
     }
 }

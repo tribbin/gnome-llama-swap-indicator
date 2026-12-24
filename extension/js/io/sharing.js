@@ -64,12 +64,12 @@ export function parseShareState(stdout, exitStatus) {
 // Display text for the toggle row. The state words match the status
 // command's own vocabulary (allowed/blocked), so the menu shows the same
 // words the script prints. No click hint: trial and error is enough.
-export function shareRowText(state) {
+export function shareRowText(state, _ = (s) => s) {
     if (state === 'on')
-        return 'Sharing: allowed';
+        return _('Sharing: allowed');
     if (state === 'off')
-        return 'Sharing: blocked';
-    return 'Sharing: unknown';
+        return _('Sharing: blocked');
+    return _('Sharing: unknown');
 }
 
 // Which command a toggle click should run: 'stop' when on, 'start' when off,

@@ -27,6 +27,42 @@ rm -f "$archive"
 (cd "$root/extension" && zip -qr "$archive" . -x 'schemas/gschemas.compiled' -x LICENSE)
 (cd "$root" && zip -q "$archive" LICENSE)
 
+# Translations compile into the zip at the layout the Shell binds:
+# locale/<ll>/LC_MESSAGES/<domain>.mo, so an installed extension is
+# translated with no user-side step. The domain comes from metadata.json,
+# the single source; msgfmt -c fails the build on a broken catalog.
+domain=$(sed -n 's/.*"gettext-domain": "\([^"]*\)".*/\1/p' \
+    "$root/extension/metadata.json")
+po_files=$(find "$root/po" -name '*.po' 2>/dev/null | sort)
+if [ -n "$po_files" ]; then
+    if [ -z "$domain" ]; then
+        echo "gettext-domain missing from metadata.json" >&2
+        exit 1
+    fi
+    if ! command -v msgfmt >/dev/null 2>&1; then
+        echo "msgfmt not found: install the gettext tools package to" >&2
+        echo "compile the translations in po/" >&2
+        exit 1
+    fi
+    locale_staging=$(mktemp -d)
+    trap 'rm -rf "$locale_staging"' EXIT
+    for po_file in $po_files; do
+        ll=$(basename "$po_file" .po)
+        mkdir -p "$locale_staging/locale/$ll/LC_MESSAGES"
+        msgfmt -c -o "$locale_staging/locale/$ll/LC_MESSAGES/$domain.mo" \
+            "$po_file"
+    done
+    (cd "$locale_staging" && zip -qr "$archive" locale)
+    for po_file in $po_files; do
+        ll=$(basename "$po_file" .po)
+        if ! unzip -Z1 "$archive" |
+                grep -q "^locale/$ll/LC_MESSAGES/$domain\.mo$"; then
+            echo "translation missing from $archive: $ll" >&2
+            exit 1
+        fi
+    done
+fi
+
 if unzip -Z1 "$archive" | grep -q '^schemas/gschemas.compiled$'; then
     echo "compiled schema unexpectedly included in $archive" >&2
     exit 1

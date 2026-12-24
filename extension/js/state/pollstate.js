@@ -4,6 +4,11 @@
 // { kind: 'bad-url' }, { kind: 'down', url }, { kind: 'auth' },
 // { kind: 'error', status }, { kind: 'idle' }, or { kind: 'models',
 // models }, one sorted entry per running model.
+//
+// User-facing strings take the translation function as a parameter,
+// defaulting to the identity: the gjs harness cannot load the Shell's
+// gettext module, and untranslated output is byte-identical either way.
+import { fmt } from './fmt.js';
 
 // The /running body to { kind: 'idle' } or { kind: 'models', models }, or
 // null when it does not parse. Every running entry is kept and sorted by id,
@@ -247,15 +252,15 @@ export class PollGate {
 
 // The idle phrasing for a ready server with no work in flight: bare "idle"
 // until a minute has passed, then "idle (5m)", "idle (2h)".
-export function idleText(lastActive, nowSec) {
+export function idleText(lastActive, nowSec, _ = (s) => s) {
     if (lastActive === null || lastActive === undefined)
-        return 'idle';
+        return _('idle');
     const s = Math.max(0, Math.round(nowSec - lastActive));
     if (s < 60)
-        return 'idle';
+        return _('idle');
     if (s < 3600)
-        return `idle (${Math.floor(s / 60)}m)`;
-    return `idle (${Math.floor(s / 3600)}h)`;
+        return fmt(_('idle (%dm)'), Math.floor(s / 60));
+    return fmt(_('idle (%dh)'), Math.floor(s / 3600));
 }
 
 function rows(nameLine, statusLine, icon) {
@@ -265,26 +270,26 @@ function rows(nameLine, statusLine, icon) {
 // One menu row's text for a single live session: the prefill percentage, or
 // the rolling rate once generating. No slot naming: the rows carry the
 // numbers, the menu position carries the meaning.
-function sessionText(entry) {
+function sessionText(entry, _) {
     if (entry.phase === 'prefill')
         return typeof entry.progress === 'number'
-            ? `pre-filling ${Math.round(entry.progress * 100)}%`
-            : 'pre-filling';
+            ? `${_('pre-filling')} ${Math.round(entry.progress * 100)}%`
+            : _('pre-filling');
     return entry.rate > 0 && Number.isFinite(entry.rate)
-        ? `${entry.rate.toFixed(1)} tok/s` : 'generating';
+        ? `${entry.rate.toFixed(1)} ${_('tok/s')}` : _('generating');
 }
 
 // The busy status line for one ready model, plus per-slot rows when two or
 // more fresh slots are live. Recent log lines give progress and rate
 // immediately; metrics are the fallback.
-function busyRender(m, nowSec, live) {
+function busyRender(m, nowSec, live, _) {
     const entries = live || [];
     const fresh = entries.filter(e => e && e.model === m.model
         && nowSec - e.at < 10 && nowSec >= e.at);
     if (fresh.length >= 2) {
         // One row per session; the renderer shows these and drops the
         // joined status line.
-        const texts = fresh.map(sessionText);
+        const texts = fresh.map(e => sessionText(e, _));
         return { statusLine: texts.join(' + '), sessionRows: texts };
     }
     // Prefill completion is a one-way transition for this slot: its
@@ -301,15 +306,16 @@ function busyRender(m, nowSec, live) {
         return {
             statusLine: fresh.length === 1
                 && typeof entry.progress === 'number'
-                ? `pre-filling ${Math.round(entry.progress * 100)}%`
-                : 'pre-filling',
+                ? `${_('pre-filling')} ${Math.round(entry.progress * 100)}%`
+                : _('pre-filling'),
             sessionRows: null,
         };
     if (phase === 'waiting')
-        return { statusLine: 'waiting', sessionRows: null };
+        return { statusLine: _('waiting'), sessionRows: null };
     return {
         statusLine: rate > 0 && Number.isFinite(rate)
-            ? `generating ${rate.toFixed(1)} tok/s` : 'generating',
+            ? `${_('generating')} ${rate.toFixed(1)} ${_('tok/s')}`
+            : _('generating'),
         sessionRows: null,
     };
 }
@@ -318,25 +324,28 @@ function busyRender(m, nowSec, live) {
 // the same shape for one or many. Each header reads "Name: model"; the
 // block carries its status line and an `unloadable` flag (true only while
 // ready). The icon follows the set: busy beats loading beats ready.
-function multiModelRows(status, models, name, live) {
-    const header = m => `${name}: ${m.model || '(no model)'}`;
+function multiModelRows(status, models, name, live, _) {
+    const header = m => `${name}: ${m.model || _('(no model)')}`;
     const blocks = models.map(m => {
         if (m.kind === 'loading')
-            return { model: m.model, header: header(m), statusLine: 'loading',
+            return { model: m.model, header: header(m),
+                statusLine: _('loading'),
                 unloadable: false, sessionRows: null };
         if (m.kind === 'unloading')
-            return { model: m.model, header: header(m), statusLine: 'unloading',
+            return { model: m.model, header: header(m),
+                statusLine: _('unloading'),
                 unloadable: false, sessionRows: null };
         if (!m.metrics)
-            return { model: m.model, header: header(m), statusLine: 'unknown',
+            return { model: m.model, header: header(m),
+                statusLine: _('unknown'),
                 unloadable: Boolean(m.model), sessionRows: null };
         if (m.busy) {
-            const r = busyRender(m, status.now, live);
+            const r = busyRender(m, status.now, live, _);
             return { model: m.model, header: header(m), statusLine: r.statusLine,
                 unloadable: Boolean(m.model), sessionRows: r.sessionRows };
         }
         return { model: m.model, header: header(m),
-            statusLine: idleText(m.lastActive, status.now),
+            statusLine: idleText(m.lastActive, status.now, _),
             unloadable: Boolean(m.model), sessionRows: null };
     });
     let icon = 'ready';
@@ -350,34 +359,37 @@ function multiModelRows(status, models, name, live) {
 // The render: everything the menu shows for one status, plus the icon.
 // Running models render as { blocks, icon }, one block per model; every
 // other kind renders as one row { nameLine, statusLine, icon }.
-export function statusRows(status, name, live = null) {
+export function statusRows(status, name, live = null, _ = (s) => s) {
     switch (status.kind) {
     case 'unconfigured':
-        return rows(`${name}: (no model)`, 'not configured', 'idle');
+        return rows(`${name}: ${_('(no model)')}`,
+            _('not configured'), 'idle');
     case 'bad-url':
-        return rows(`${name}: (no model)`, 'invalid URL', 'down');
+        return rows(`${name}: ${_('(no model)')}`, _('invalid URL'), 'down');
     case 'down':
-        return rows(`${name}: (no model)`, 'down: not answering', 'down');
+        return rows(`${name}: ${_('(no model)')}`,
+            _('down: not answering'), 'down');
     case 'auth':
-        return rows(`${name}: (no model)`, 'auth failed', 'down');
+        return rows(`${name}: ${_('(no model)')}`, _('auth failed'), 'down');
     case 'error':
         // A non-2xx /running answer, reported as it is: a broken server
         // reads as down, not as calm idle.
-        return rows(`${name}: (no model)`, status.httpStatus
-            ? `server error (HTTP ${status.httpStatus})` : 'server error',
-            'down');
+        return rows(`${name}: ${_('(no model)')}`, status.httpStatus
+            ? fmt(_('server error (HTTP %d)'), status.httpStatus)
+            : _('server error'), 'down');
     case 'idle':
-        return rows(`${name}: (no model)`, 'idle', 'idle');
+        return rows(`${name}: ${_('(no model)')}`, _('idle'), 'idle');
     case 'models': {
         const models = status.models || [];
         if (!models.length)
-            return rows(`${name}: (no model)`, 'idle', 'idle');
-        return multiModelRows(status, models, name, live);
+            return rows(`${name}: ${_('(no model)')}`, _('idle'), 'idle');
+        return multiModelRows(status, models, name, live, _);
     }
     default:
         // Unreachable with the kinds this module produces. Treat an unknown
         // kind as down rather than throwing, so a future kind cannot kill
         // the poll chain.
-        return rows(`${name}: (no model)`, 'down: not answering', 'down');
+        return rows(`${name}: ${_('(no model)')}`,
+            _('down: not answering'), 'down');
     }
 }

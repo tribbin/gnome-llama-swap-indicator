@@ -13,7 +13,7 @@ fi
 test_home=$(mktemp -d "$tmp_parent/llama-swap-config.XXXXXX")
 trap 'rm -f test/prefs-under-test.mjs; rm -rf "$test_home"' EXIT
 status=0
-for t in test/trust.mjs test/route.mjs test/pollstate.mjs test/streamstate.mjs test/unloadstate.mjs test/liveslots.mjs test/observations.mjs test/metrics.mjs test/stream.mjs test/prefs-headless.mjs; do
+for t in test/trust.mjs test/fmt.mjs test/route.mjs test/pollstate.mjs test/streamstate.mjs test/unloadstate.mjs test/liveslots.mjs test/observations.mjs test/metrics.mjs test/stream.mjs test/prefs-headless.mjs; do
     echo "== $t =="
     if ! timeout 120 gjs -m "$t"; then
         status=1

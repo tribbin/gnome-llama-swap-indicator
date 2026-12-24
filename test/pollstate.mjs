@@ -802,6 +802,15 @@ async function main() {
     check('fresh attempt after an idle invalidation',
         gate.current(p4) && !gate.current(p3));
 
+    // The injected translation function is actually used: a marker _ shows
+    // up in the rows, so the wrapping cannot silently disappear.
+    const mark = (s) => `[${s}]`;
+    const marked = statusRows(nextStatus(null, { kind: 'idle' }, 0), 'home',
+        null, mark);
+    check('the marker _ reaches the rows',
+        marked.statusLine === '[idle]'
+        && marked.nameLine === 'home: [(no model)]', marked.statusLine);
+
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);
     if (failures > 0)

@@ -1,0 +1,424 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the llama-swap indicator package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator v1.4.1-14-g8c4f7f7\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/"
+"issues\n"
+"POT-Creation-Date: 2026-12-24 22:30+0100\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: extension/extension.js:148
+msgid "Add server…"
+msgstr ""
+
+#: extension/extension.js:151 extension/js/ui/indicatorview.js:141
+msgid "Settings"
+msgstr ""
+
+#: extension/js/io/sharing.js:69
+msgid "Sharing: allowed"
+msgstr ""
+
+#: extension/js/io/sharing.js:71
+msgid "Sharing: blocked"
+msgstr ""
+
+#: extension/js/io/sharing.js:72
+msgid "Sharing: unknown"
+msgstr ""
+
+#: extension/js/io/statuscontroller.js:564
+#, javascript-format
+msgid ""
+"Certificate not trusted (%s).\n"
+"This route needs your approval."
+msgstr ""
+
+#: extension/js/state/pollstate.js:257 extension/js/state/pollstate.js:260
+#: extension/js/state/pollstate.js:381 extension/js/state/pollstate.js:385
+msgid "idle"
+msgstr ""
+
+#: extension/js/state/pollstate.js:262
+#, javascript-format
+msgid "idle (%dm)"
+msgstr ""
+
+#: extension/js/state/pollstate.js:263
+#, javascript-format
+msgid "idle (%dh)"
+msgstr ""
+
+#: extension/js/state/pollstate.js:276 extension/js/state/pollstate.js:277
+#: extension/js/state/pollstate.js:309 extension/js/state/pollstate.js:310
+msgid "pre-filling"
+msgstr ""
+
+#: extension/js/state/pollstate.js:279 extension/js/state/pollstate.js:317
+msgid "tok/s"
+msgstr ""
+
+#: extension/js/state/pollstate.js:279 extension/js/state/pollstate.js:317
+#: extension/js/state/pollstate.js:318
+msgid "generating"
+msgstr ""
+
+#: extension/js/state/pollstate.js:314
+msgid "waiting"
+msgstr ""
+
+#: extension/js/state/pollstate.js:328 extension/js/state/pollstate.js:365
+#: extension/js/state/pollstate.js:368 extension/js/state/pollstate.js:370
+#: extension/js/state/pollstate.js:373 extension/js/state/pollstate.js:377
+#: extension/js/state/pollstate.js:381 extension/js/state/pollstate.js:385
+#: extension/js/state/pollstate.js:392
+msgid "(no model)"
+msgstr ""
+
+#: extension/js/state/pollstate.js:332
+msgid "loading"
+msgstr ""
+
+#: extension/js/state/pollstate.js:336
+msgid "unloading"
+msgstr ""
+
+#: extension/js/state/pollstate.js:340
+msgid "unknown"
+msgstr ""
+
+#: extension/js/state/pollstate.js:366
+msgid "not configured"
+msgstr ""
+
+#: extension/js/state/pollstate.js:368
+msgid "invalid URL"
+msgstr ""
+
+#: extension/js/state/pollstate.js:371 extension/js/state/pollstate.js:393
+msgid "down: not answering"
+msgstr ""
+
+#: extension/js/state/pollstate.js:373
+msgid "auth failed"
+msgstr ""
+
+#: extension/js/state/pollstate.js:378
+#, javascript-format
+msgid "server error (HTTP %d)"
+msgstr ""
+
+#: extension/js/state/pollstate.js:379
+msgid "server error"
+msgstr ""
+
+#: extension/js/state/trust.js:104
+msgid ""
+"Trusting a server also means trusting its owner: the server can send your "
+"key to another host."
+msgstr ""
+
+#: extension/js/state/trust.js:117
+#, javascript-format
+msgid "Trust the route to %s?"
+msgstr ""
+
+#: extension/js/state/trust.js:119
+msgid ""
+"Plain HTTP sends your API key unencrypted: anyone on the route can take the "
+"key and use the AI server under your name."
+msgstr ""
+
+#: extension/js/state/trust.js:124
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr ""
+
+#: extension/js/state/trust.js:126
+#, javascript-format
+msgid "I trust this route to %s"
+msgstr ""
+
+#: extension/js/state/trust.js:156
+msgid "Certificate expired"
+msgstr ""
+
+#: extension/js/state/trust.js:157
+msgid "Hostname mismatch"
+msgstr ""
+
+#: extension/js/state/trust.js:158
+msgid "Certificate not yet valid"
+msgstr ""
+
+#: extension/js/state/trust.js:159
+msgid "Certificate revoked"
+msgstr ""
+
+#: extension/js/state/trust.js:160
+msgid "Insecure certificate"
+msgstr ""
+
+#: extension/js/state/trust.js:169
+msgid "Certificate problem"
+msgstr ""
+
+#: extension/js/state/trust.js:180
+msgid ""
+"it is self-signed or issued by a private CA, like a Tailscale or homelab "
+"setup"
+msgstr ""
+
+#: extension/js/state/trust.js:183
+msgid "it has expired"
+msgstr ""
+
+#: extension/js/state/trust.js:185
+msgid "its hostname does not match the certificate"
+msgstr ""
+
+#: extension/js/state/trust.js:187
+msgid "it is not yet valid"
+msgstr ""
+
+#: extension/js/state/trust.js:189
+msgid "it has been revoked"
+msgstr ""
+
+#: extension/js/state/trust.js:191
+msgid "the system flags it as insecure"
+msgstr ""
+
+#: extension/js/state/trust.js:193
+msgid "the system does not say why"
+msgstr ""
+
+#: extension/js/state/trust.js:206
+msgid "Certificate"
+msgstr ""
+
+#: extension/js/state/trust.js:208
+msgid "Issued by"
+msgstr ""
+
+#: extension/js/state/trust.js:210
+msgid "Valid until"
+msgstr ""
+
+#: extension/js/state/trust.js:214
+#, javascript-format
+msgid "Trust the certificate for %s?"
+msgstr ""
+
+#: extension/js/state/trust.js:216
+#, javascript-format
+msgid ""
+"The system trust store does not verify this certificate: %s. The connection "
+"stays encrypted, but anyone on the route could impersonate the server and "
+"read or alter your traffic, including your API key."
+msgstr ""
+
+#: extension/js/state/trust.js:224
+msgid ""
+"Approving trusts whatever certificate this host presents, until you forget "
+"it, and also allows plain-HTTP routes to this host: both gates share one "
+"trusted list. Only approve hosts you control or trust, such as a LAN, VPN or "
+"Tailscale network."
+msgstr ""
+
+#: extension/js/state/trust.js:229
+msgid "I trust this host's certificate"
+msgstr ""
+
+#: extension/js/state/unloadstate.js:12
+msgid "Unloading ..."
+msgstr ""
+
+#: extension/js/state/unloadstate.js:12
+#, javascript-format
+msgid "Unload %s"
+msgstr ""
+
+#: extension/js/ui/dialogs.js:21 extension/prefs.js:171
+msgid "Cancel"
+msgstr ""
+
+#: extension/js/ui/indicatorview.js:73 extension/prefs.js:414
+msgid "Unencrypted"
+msgstr ""
+
+#: extension/js/ui/indicatorview.js:82 extension/js/ui/indicatorview.js:95
+#: extension/prefs.js:434
+msgid "Approve route"
+msgstr ""
+
+#: extension/js/ui/indicatorview.js:124
+msgid "Open Web UI"
+msgstr ""
+
+#: extension/js/ui/indicatorview.js:261
+msgid "This unencrypted network route needs your approval."
+msgstr ""
+
+#: extension/js/ui/serverindicator.js:92 extension/js/ui/serverindicator.js:108
+#: extension/prefs.js:193 extension/prefs.js:453
+msgid "Server URL"
+msgstr ""
+
+#: extension/js/ui/sharingcontrol.js:48 extension/js/ui/sharingcontrol.js:134
+msgid "Block sharing"
+msgstr ""
+
+#: extension/js/ui/sharingcontrol.js:54 extension/js/ui/sharingcontrol.js:138
+msgid "Allow sharing"
+msgstr ""
+
+#: extension/js/ui/sharingcontrol.js:116
+msgid "Sharing: command failed"
+msgstr ""
+
+#: extension/js/ui/sharingcontrol.js:125
+msgid "Sharing: allowing..."
+msgstr ""
+
+#: extension/js/ui/sharingcontrol.js:126
+msgid "Sharing: blocking..."
+msgstr ""
+
+#: extension/prefs.js:78
+msgid "Add server"
+msgstr ""
+
+#: extension/prefs.js:85
+msgid "Servers"
+msgstr ""
+
+#: extension/prefs.js:86
+msgid ""
+"One panel icon per enabled server, in this order. Drag the handle on the "
+"left to reorder."
+msgstr ""
+
+#: extension/prefs.js:137
+msgid "Review and approve this HTTPS certificate"
+msgstr ""
+
+#: extension/prefs.js:138 extension/prefs.js:435
+msgid "Review and approve this plain-HTTP route"
+msgstr ""
+
+#: extension/prefs.js:378 extension/prefs.js:524
+msgid "New server"
+msgstr ""
+
+#: extension/prefs.js:386
+msgid "Drag to reorder"
+msgstr ""
+
+#: extension/prefs.js:413
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr ""
+
+#: extension/prefs.js:421
+msgid ""
+"The server's HTTPS certificate is not verified by the system trust store."
+msgstr ""
+
+#: extension/prefs.js:493
+msgid "Show a panel icon and poll this server"
+msgstr ""
+
+#: extension/prefs.js:507
+msgid "Remove server"
+msgstr ""
+
+#: extension/prefs.js:529
+msgid "Name"
+msgstr ""
+
+#: extension/prefs.js:538
+msgid "URL"
+msgstr ""
+
+#: extension/prefs.js:564
+#, javascript-format
+msgid "Server reports a proxy at %s, not trusted"
+msgstr ""
+
+#: extension/prefs.js:566
+msgid ""
+"The metrics fetch through that proxy would send the API key there, so it "
+"stays blocked. Approve the host to allow it."
+msgstr ""
+
+#: extension/prefs.js:571
+msgid "Approve"
+msgstr ""
+
+#: extension/prefs.js:573
+#, javascript-format
+msgid "Review and approve the proxy host %s"
+msgstr ""
+
+#: extension/prefs.js:579
+#, javascript-format
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr ""
+
+#: extension/prefs.js:609
+msgid "Sharing control (optional)"
+msgstr ""
+
+#: extension/prefs.js:610
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr ""
+
+#: extension/prefs.js:652
+msgid "Allow command"
+msgstr ""
+
+#: extension/prefs.js:654
+msgid "Block command"
+msgstr ""
+
+#: extension/prefs.js:656
+msgid "Status command"
+msgstr ""
+
+#: extension/prefs.js:722
+msgid "Trusted hosts"
+msgstr ""
+
+#: extension/prefs.js:723
+msgid ""
+"Hosts you approved even though the system cannot verify the route: plain-"
+"HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An "
+"entry on an unapproved host is blocked until you approve it (plain HTTP only "
+"when it would carry an API key)."
+msgstr ""
+
+#: extension/prefs.js:739
+msgid "Forget"
+msgstr ""
+
+#: extension/prefs.js:740
+msgid "Remove this host from the trusted list"
+msgstr ""
+
+#: extension/prefs.js:810
+msgid "API key"
+msgstr ""
+
+#: extension/prefs.js:845
+msgid "Not saved: the keyring is unavailable"
+msgstr ""

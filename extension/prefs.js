@@ -8,15 +8,16 @@ import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
 import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
-import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
          bumpKeyGeneration, readReportedProxyHosts,
          writeReportedProxyHosts, readTlsObservations, onChange }
     from './js/io/config.js';
 import { getKey, setKey, clearKey } from './js/io/keyring.js';
 import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
-         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, OWNER_TRUST_NOTE }
+         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, ownerTrustNote }
     from './js/state/trust.js';
+import { fmt } from './js/state/fmt.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -74,16 +75,16 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // the rows on every render so it stays at the bottom.
         const addBtn = new Gtk.Button({
             icon_name: 'list-add-symbolic',
-            label: 'Add server',
+            label: _('Add server'),
         });
         addBtn.add_css_class('flat');
         addBtn.set_margin_top(6);
         addBtn.halign = Gtk.Align.FILL;
 
         const serverGroup = new Adw.PreferencesGroup({
-            title: 'Servers',
-            description: 'One panel icon per enabled server, in this order. '
-                       + 'Drag the handle on the left to reorder.',
+            title: _('Servers'),
+            description: _('One panel icon per enabled server, in this '
+                + 'order. Drag the handle on the left to reorder.'),
         });
         page.add(serverGroup);
 
@@ -133,14 +134,14 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 if (st.mode)
                     st.approveBtn.set_tooltip_text(
                         st.mode === 'tls'
-                            ? 'Review and approve this HTTPS certificate'
-                            : 'Review and approve this plain-HTTP route');
+                            ? _('Review and approve this HTTPS certificate')
+                            : _('Review and approve this plain-HTTP route'));
                 if (st.mode)
                     st.row.add_css_class('route-blocked');
                 else
                     st.row.remove_css_class('route-blocked');
                 // Same tlsCertReason text as the menu badge.
-                const tls = tlsCertReason(rec ? rec.flags : null);
+                const tls = tlsCertReason(rec ? rec.flags : null, _);
                 const showTls = st.mode === null && tlsHost !== null
                     && isTrusted(tlsHost, trustedHosts)
                     && Boolean(tls.badge);
@@ -167,7 +168,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 heading: copy.heading,
                 body: copy.body,
             });
-            dialog.add_response('cancel', 'Cancel');
+            dialog.add_response('cancel', _('Cancel'));
             dialog.add_response('trust', copy.confirm);
             dialog.connect('response', (d, response) => {
                 d.destroy();
@@ -189,11 +190,11 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             if (!host)
                 return;
             openTrustDialog(
-                tlsTrustDialogCopy(host, `Server URL: ${entry.url}`, {
+                tlsTrustDialogCopy(host, `${_('Server URL')}: ${entry.url}`, {
                     subject: (rec && rec.subject) || null,
                     issuer: (rec && rec.issuer) || null,
                     notAfter: (rec && rec.notAfter) || null,
-                }, tlsCertReason(rec ? rec.flags : null).reason),
+                }, tlsCertReason(rec ? rec.flags : null).reason, _),
                 host,
                 () => {
                     // The row updates in place through the same evaluation
@@ -374,7 +375,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         const buildServerRow = (entry, index, proxyMap, tlsObs) => {
             const isNew = !entry.name && !entry.url;
             const row = new Adw.ExpanderRow({
-                title: isNew ? 'New server' : displayName(entry),
+                title: isNew ? _('New server') : displayName(entry),
                 subtitle: entry.url,
             });
 
@@ -382,7 +383,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // id (not the index) survives a mid-drag rebuild.
             const handle = new Gtk.Button({
                 icon_name: 'list-drag-handle-symbolic',
-                tooltip_text: 'Drag to reorder',
+                tooltip_text: _('Drag to reorder'),
             });
             handle.add_css_class('flat');
             const drag = new Gtk.DragSource({ actions: Gdk.DragAction.MOVE });
@@ -409,16 +410,16 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // badges are mutually exclusive by scheme. refreshRouteState
             // decides which shows, once the key read lands.
             const warnBadge = makeWarningBadge(
-                'Plain HTTP sends the API key and prompts unencrypted.',
-                'plaintext-warning', 'Unencrypted').badge;
+                _('Plain HTTP sends the API key and prompts unencrypted.'),
+                'plaintext-warning', _('Unencrypted')).badge;
 
             // The certificate warning badge: same yellow, label is the
             // observed certificate problem. refreshRouteState sets the text
             // and visibility (the label comes from the same tlsCertReason
             // the menu badge uses); created hidden, no observation yet.
             const tlsWarn = makeWarningBadge(
-                'The server\'s HTTPS certificate is not '
-                + 'verified by the system trust store.',
+                _('The server\'s HTTPS certificate is not verified by the '
+                    + 'system trust store.'),
                 'tls-warning', '');
             const tlsBadge = tlsWarn.badge;
             const tlsBadgeLabel = tlsWarn.label;
@@ -430,8 +431,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             const tlsRecord = (tlsObs && tlsObs[entry.id]) || null;
 
             const approveBtn = new Gtk.Button({
-                label: 'Approve route',
-                tooltip_text: 'Review and approve this plain-HTTP route',
+                label: _('Approve route'),
+                tooltip_text: _('Review and approve this plain-HTTP route'),
             });
             approveBtn.add_css_class('flat');
             // One button for both gates: refreshRouteState records which
@@ -449,8 +450,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 if (!host)
                     return;
                 openTrustDialog(
-                    trustDialogCopy(host, `Server URL: ${entry.url}`,
-                        OWNER_TRUST_NOTE),
+                    trustDialogCopy(host, `${_('Server URL')}: ${entry.url}`,
+                        _, ownerTrustNote(_)),
                     host, () => {
                         // The row turns yellow through the same in-place
                         // evaluation a key edit uses.
@@ -489,7 +490,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // visible without expanding anything.
             const enabledSw = new Gtk.Switch({
                 active: entry.enabled,
-                tooltip_text: 'Show a panel icon and poll this server',
+                tooltip_text: _('Show a panel icon and poll this server'),
                 valign: Gtk.Align.CENTER,
             });
             enabledSw.connect('notify::active', () => {
@@ -503,7 +504,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // build, so use the icon_name property.
             const deleteBtn = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
-                tooltip_text: 'Remove server',
+                tooltip_text: _('Remove server'),
             });
             deleteBtn.add_css_class('flat');
             deleteBtn.connect('clicked', () => remove(index));
@@ -520,12 +521,13 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             // is not re-rendered mid-edit (that would rebuild the row and
             // drop focus), so the header is updated in place here instead.
             const refreshHeader = () => {
-                row.title = (!entry.name && !entry.url) ? 'New server'
+                row.title = (!entry.name && !entry.url) ? _('New server')
                     : displayName(entry);
                 row.subtitle = entry.url;
             };
 
-            const nameRow = new Adw.EntryRow({ title: 'Name', text: entry.name });
+            const nameRow = new Adw.EntryRow({ title: _('Name'),
+                text: entry.name });
             nameRow.connect('changed', () => {
                 entry.name = nameRow.get_text();
                 refreshHeader();
@@ -533,7 +535,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             });
             row.add_row(nameRow);
 
-            const urlRow = new Adw.EntryRow({ title: 'URL', text: entry.url });
+            const urlRow = new Adw.EntryRow({ title: _('URL'),
+                text: entry.url });
             urlRow.connect('changed', () => {
                 const text = urlRow.get_text();
                 entry.url = text;
@@ -558,22 +561,24 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 ? proxyMap[entry.id] : null;
             if (typeof proxyHost === 'string' && proxyHost) {
                 const proxyRow = new Adw.ActionRow({
-                    title: `Server reports a proxy at ${proxyHost}, not trusted`,
-                    subtitle: 'The metrics fetch through that proxy would '
+                    title: fmt(_('Server reports a proxy at %s, not trusted'),
+                        proxyHost),
+                    subtitle: _('The metrics fetch through that proxy would '
                         + 'send the API key there, so it stays blocked. '
-                        + 'Approve the host to allow it.',
+                        + 'Approve the host to allow it.'),
                 });
                 const proxyApprove = new Gtk.Button({
-                    label: 'Approve',
-                    tooltip_text: `Review and approve the proxy host `
-                        + `${proxyHost}`,
+                    label: _('Approve'),
+                    tooltip_text: fmt(
+                        _('Review and approve the proxy host %s'), proxyHost),
                 });
                 proxyApprove.add_css_class('flat');
                 proxyApprove.connect('clicked', () => {
                     openTrustDialog(
-                        trustDialogCopy(proxyHost,
-                            `Server "${displayName(entry)}" reports this host `
-                            + `as its metrics proxy (${entry.url}).`),
+                        trustDialogCopy(proxyHost, fmt(
+                            _('Server "%s" reports this host as its metrics '
+                                + 'proxy (%s).'),
+                            displayName(entry), entry.url), _),
                         proxyHost, () => {
                             // Clear the record; the shell re-records it only
                             // if the server reports the host again while it
@@ -601,9 +606,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             const hasShareCommands = ['shareStart', 'shareStop', 'shareStatus']
                 .some(f => (entry[f] || '').trim() !== '');
             const sharingExpander = new Adw.ExpanderRow({
-                title: 'Sharing control (optional)',
-                subtitle: 'Scripts the menu runs to allow, block, and '
-                    + 'check access to this server.',
+                title: _('Sharing control (optional)'),
+                subtitle: _('Scripts the menu runs to allow, block, and '
+                    + 'check access to this server.'),
                 expanded: hasShareCommands,
             });
             sharingExpander.add_css_class('sharing-expander');
@@ -643,9 +648,12 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 });
                 return r;
             };
-            sharingExpander.add_row(commandRow('shareStart', 'Allow command'));
-            sharingExpander.add_row(commandRow('shareStop', 'Block command'));
-            sharingExpander.add_row(commandRow('shareStatus', 'Status command'));
+            sharingExpander.add_row(commandRow('shareStart',
+                _('Allow command')));
+            sharingExpander.add_row(commandRow('shareStop',
+                _('Block command')));
+            sharingExpander.add_row(commandRow('shareStatus',
+                _('Status command')));
             row.add_row(sharingExpander);
 
             // Initial badge state: the gate decision needs the key presence,
@@ -711,12 +719,12 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // clears the recorded proxy entries for it; the shell re-records
         // one only if a server still reports the (now untrusted) host.
         const trustGroup = new Adw.PreferencesGroup({
-            title: 'Trusted hosts',
-            description: 'Hosts you approved even though the system cannot '
-                + 'verify the route: plain-HTTP hosts, and HTTPS hosts with '
-                + 'a self-signed or private-CA certificate. An entry on an '
-                + 'unapproved host is blocked until you approve it (plain '
-                + 'HTTP only when it would carry an API key).',
+            title: _('Trusted hosts'),
+            description: _('Hosts you approved even though the system '
+                + 'cannot verify the route: plain-HTTP hosts, and HTTPS '
+                + 'hosts with a self-signed or private-CA certificate. An '
+                + 'entry on an unapproved host is blocked until you approve '
+                + 'it (plain HTTP only when it would carry an API key).'),
         });
         page.add(trustGroup);
 
@@ -728,8 +736,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             for (const host of trustedHosts) {
                 const row = new Adw.ActionRow({ title: host });
                 const forgetBtn = new Gtk.Button({
-                    label: 'Forget',
-                    tooltip_text: 'Remove this host from the trusted list',
+                    label: _('Forget'),
+                    tooltip_text: _('Remove this host from the trusted list'),
                 });
                 forgetBtn.add_css_class('flat');
                 forgetBtn.connect('clicked', () => forgetHost(host));
@@ -799,7 +807,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     // pendingFlushes is the window-level list the close flush drains, so a
     // key typed within the debounce window of closing the dialog still lands.
     _makeKeyRow(entry, extPath, pendingFlushes, onWritten) {
-        const row = new Adw.PasswordEntryRow({ title: 'API key' });
+        const row = new Adw.PasswordEntryRow({ title: _('API key') });
         let populating = false;
         // Set once the user edits the field, so a slow keyring read landing
         // afterwards does not overwrite what they typed.
@@ -833,7 +841,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                     // Not stored: stay dirty for the close-flush retry, and
                     // mark the row, or the field's text reads as a save.
                     dirty = true;
-                    row.subtitle = 'Not saved: the keyring is unavailable';
+                    row.subtitle =
+                        _('Not saved: the keyring is unavailable');
                 }
             });
         };

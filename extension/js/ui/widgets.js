@@ -6,6 +6,8 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { unloadChip } from '../state/unloadstate.js';
 
 // Center the dropdown on the orb; BoxPointer clamps it at screen edges.
@@ -85,7 +87,7 @@ export function makeWarningRow(text) {
 // highlights, and it never emits 'activate', so the menu stays open on
 // click.
 export function makeUnloadChip(model, enabled, unloading, onUnload) {
-    const { label: text, active } = unloadChip(model, enabled, unloading);
+    const { label: text, active } = unloadChip(model, enabled, unloading, _);
     const item = new PopupMenu.PopupBaseMenuItem(READ_ONLY);
     item.track_hover = false;
     // The active chip is a St.Button: its clicked signal is the one click
