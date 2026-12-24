@@ -3,8 +3,18 @@
 // and out, no shell imports, so the gjs harness can load this module.
 
 // A slot whose lines stop (finished during a stream gap, so no release
-// line arrived) drops out after this window.
+// line arrived) drops out after this window; working slots emit every few
+// seconds, so the window only catches stopped ones.
 export const SLOT_WINDOW_SEC = 20;
+
+// Drop slots silent past the window. Rendering prunes too, so a stale slot
+// leaves the rows without waiting for the next signal.
+export function pruneStaleSlots(slots, now) {
+    for (const [id, entry] of [...slots]) {
+        if (now - entry.at > SLOT_WINDOW_SEC)
+            slots.delete(id);
+    }
+}
 
 // Apply one parsed log signal (logstate.js) to the live-slot map, in
 // place.
@@ -34,11 +44,5 @@ export function applySlotSignal(slots, model, signal, now) {
             at: now,
         });
     }
-    // Working slots emit every few seconds; a slot whose lines stop
-    // (finished during a stream gap, so no release line arrived) drops
-    // out after a window.
-    for (const [id, entry] of [...slots]) {
-        if (now - entry.at > SLOT_WINDOW_SEC)
-            slots.delete(id);
-    }
+    pruneStaleSlots(slots, now);
 }
