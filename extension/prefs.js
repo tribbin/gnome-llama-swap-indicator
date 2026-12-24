@@ -15,7 +15,7 @@ import { readConfig, writeConfig, normalizeEntry, displayName, urlParses,
     from './js/io/config.js';
 import { getKey, setKey, clearKey } from './js/io/keyring.js';
 import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
-         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy }
+         isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, OWNER_TRUST_NOTE }
     from './js/state/trust.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
@@ -449,7 +449,8 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 if (!host)
                     return;
                 openTrustDialog(
-                    trustDialogCopy(host, `Server URL: ${entry.url}`),
+                    trustDialogCopy(host, `Server URL: ${entry.url}`,
+                        OWNER_TRUST_NOTE),
                     host, () => {
                         // The row turns yellow through the same in-place
                         // evaluation a key edit uses.

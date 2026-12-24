@@ -53,7 +53,11 @@ that is not on the trusted list, the indicator blocks the route:
 
 The same gate covers the metrics proxy: when a server reports a proxy
 host that is plain HTTP and untrusted, the indicator skips that fetch
-instead of sending the key to it.
+instead of sending the key to it, and a proxy host whose certificate
+fails verification is still blocked by the certificate gate. Approving
+a server does authorize its reported proxy host, though: for a verified
+HTTPS proxy, a keyed metrics request can follow the server's report to
+a host you did not approve individually.
 
 A server without an API key is not blocked: plain HTTP without a key
 exposes status and logs but no secret. It keeps the yellow "Unencrypted"

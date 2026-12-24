@@ -92,19 +92,29 @@ export function blockDecision(url, hasKey, trustedList) {
     };
 }
 
+// The owner-trust consequence of approving a server, one source for the
+// server approval dialogs. The proxy host's own dialog does not carry it:
+// there the user approves that host explicitly.
+export const OWNER_TRUST_NOTE =
+    'Trusting a server also means trusting its owner: the server can '
+    + 'send your key to another host.';
+
 // The approval dialog's copy, one source for the Shell menu dialog and the
 // prefs dialogs so the risk statement cannot drift between them. The focus
 // is what the key itself leaks: whoever holds it can use the AI server under
 // the user's name. routeLine names the route being approved (the server URL,
-// or the proxy report) and varies per caller.
-export function trustDialogCopy(host, routeLine) {
+// or the proxy report) and varies per caller. note adds a paragraph before
+// the closing line; the server dialogs pass OWNER_TRUST_NOTE, the proxy
+// host's own dialog does not.
+export function trustDialogCopy(host, routeLine, note) {
     return {
         heading: `Trust the route to ${host}?`,
         body: `${routeLine}\n\n`
             + 'Plain HTTP sends your API key unencrypted: anyone on the '
             + 'route can take the key and use the AI server under your '
-            + 'name.\n\n'
-            + 'Only approve routes you control or trust, such as a LAN or '
+            + 'name.'
+            + (note ? `\n\n${note}` : '')
+            + '\n\nOnly approve routes you control or trust, such as a LAN or '
             + 'VPN.',
         confirm: `I trust this route to ${host}`,
     };
@@ -169,7 +179,8 @@ const TLS_REASON_CLAUSES = {
 
 // reason selects the opening clause. Unknown CA keeps the homelab framing;
 // every other reason names the actual problem. The body also says approval
-// allows plain HTTP, because both gates share one list.
+// allows plain HTTP, because both gates share one list, and carries
+// OWNER_TRUST_NOTE: every caller of this function approves a server.
 export function tlsTrustDialogCopy(host, routeLine, cert, reason) {
     const c = cert || {};
     const details = [];
@@ -188,6 +199,7 @@ export function tlsTrustDialogCopy(host, routeLine, cert, reason) {
             + `${clause}. The connection stays encrypted, but anyone on `
             + 'the route could impersonate the server and read or alter '
             + 'your traffic, including your API key.\n\n'
+            + OWNER_TRUST_NOTE + '\n\n'
             + 'Approving trusts whatever certificate this host presents, '
             + 'until you forget it, and also allows plain-HTTP routes to '
             + 'this host: both gates share one trusted list. Only approve '
