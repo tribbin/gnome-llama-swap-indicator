@@ -403,10 +403,12 @@ async function main() {
             // never calls back: the read timeout must answer instead
         });
         let calls = 0;
-        getKey('test-harness-hang', key => {
+        getKey('test-harness-hang', (key, failed) => {
             calls++;
-            check('a hung read answers with no key', key === null);
+            check('a hung read answers unknown', key === null && failed === true);
             check('the hung read answers exactly once', calls === 1);
+            check('the hung read caches no absence',
+                hasKey('test-harness-hang') === null);
             setLookupForTest(null);
             setReadTimeoutForTest(READ_TIMEOUT_MS);
             finish(true);
@@ -421,9 +423,9 @@ async function main() {
             lateCb = cb;   // hold the reply until after the give-up
         });
         let calls = 0;
-        getKey('test-harness-late', key => {
+        getKey('test-harness-late', (key, failed) => {
             calls++;
-            check('the give-up answers with no key', key === null);
+            check('the give-up answers unknown', key === null && failed === true);
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
                 if (lateCb)
                     lateCb({ 'test-harness-late': 'late-key' });
@@ -447,6 +449,29 @@ async function main() {
                 key === 'hook-key', `got '${key}'`);
             setLookupForTest(null);
             finish(true);
+        });
+    });
+
+    await asyncOp('a failed read is retried, not cached as no key', (finish) => {
+        let lookups = 0;
+        setReadTimeoutForTest(60);
+        setLookupForTest(() => { lookups++; });   // never answers
+        getKey('test-harness-retry', (key, failed) => {
+            check('the failed read answers unknown',
+                key === null && failed === true);
+            check('the failed read caches no absence',
+                hasKey('test-harness-retry') === null);
+            setReadTimeoutForTest(READ_TIMEOUT_MS);
+            setLookupForTest(cb => { lookups++; cb({}); });
+            getKey('test-harness-retry', (key2, failed2) => {
+                check('the next read retries the store', lookups === 2,
+                    `lookups=${lookups}`);
+                check('a confirmed no key reports success', failed2 === false);
+                check('a confirmed no key is cached as such',
+                    hasKey('test-harness-retry') === false);
+                setLookupForTest(null);
+                finish(true);
+            });
         });
     });
 
