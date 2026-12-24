@@ -26,7 +26,7 @@ export function seedKey(slot, key) {
 
 export function getKey(slot, cb) {
     const key = store.get(slot);
-    cb(key === undefined ? null : key);
+    cb(key === undefined ? null : key, false);
 }
 
 export function setKey(slot, key, cb) {

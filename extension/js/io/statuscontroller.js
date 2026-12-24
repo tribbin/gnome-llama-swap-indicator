@@ -303,8 +303,11 @@ export class StatusController {
         }
         // The API key comes from the Secret Service for this server's slot,
         // read async and cached, so a poll does not hit D-Bus every time.
-        getKey(this._entry.keySlot, key => {
+        getKey(this._entry.keySlot, (key, failed) => {
             if (this._stopped() || !this._pollGate.current(gen))
+                return;
+            // An unknown key state must not lift a block.
+            if (failed && this._blocked)
                 return;
             // The decision needs key presence, so it runs inside the read.
             if (blockDecision(url, Boolean(key),

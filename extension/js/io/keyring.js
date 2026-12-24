@@ -247,30 +247,35 @@ export function clearKey(slot, cb) {
     setKey(slot, '', cb);
 }
 
-// Async read of the stored key for a slot. cb(key) where key is a string or
-// null. Safe to call repeatedly; the result is cached per slot until the TTL
-// expires, after which the next read goes to the Secret Service again (that
-// is how a key written from the prefs process reaches this one).
+// Async read of the stored key for a slot. cb(key, failed): failed marks a
+// read that could not reach the service; null with failed is "unknown",
+// null without it a confirmed no key. Safe to call repeatedly; a successful
+// read is cached per slot until the TTL expires, after which the next read
+// goes to the Secret Service again (that is how a key written from the
+// prefs process reaches this one).
 export function getKey(slot, cb) {
     const e = _cache.get(slot);
     if (e && cacheFresh(e, Date.now(), _cacheTtlMs)) {
-        cb(e.key || null);
+        cb(e.key || null, false);
         return;
     }
     readMap(map => {
-        // A failed read answers null and reads as empty here: the stamp
-        // below makes the next read after the TTL retry the Secret Service.
-        const m = map || {};
+        if (!map) {
+            // Unknown, not "no key": stamping the failure would let a
+            // gate read the outage as a confirmed absence.
+            cb(null, true);
+            return;
+        }
         // Warm the cache with every entry in the map so sibling servers do
         // not each trigger their own D-Bus read. Every entry a read touches
         // is stamped now: the map is the authoritative state.
         const now = Date.now();
-        for (const k of Object.keys(m))
-            _cache.set(k, { key: keyOf(m, k), at: now });
-        const key = keyOf(m, slot);
+        for (const k of Object.keys(map))
+            _cache.set(k, { key: keyOf(map, k), at: now });
+        const key = keyOf(map, slot);
         // Stamp the requested slot even when the map has no entry for it, so
         // a removed key is not re-read on every poll.
         _cache.set(slot, { key, at: now });
-        cb(key || null);
+        cb(key || null, false);
     });
 }
