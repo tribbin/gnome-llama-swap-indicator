@@ -22,7 +22,7 @@ import { inflightUpdate, ModelStatusTracker, modelStatusShapeOk }
 import { EventStream } from './stream.js';
 import { LogStream } from './logstream.js';
 import { logState } from '../state/logstate.js';
-import { applySlotSignal } from '../state/liveslots.js';
+import { applySlotSignal, pruneStaleSlots } from '../state/liveslots.js';
 import { pruneUnloading } from '../state/unloadstate.js';
 
 // Activity and in-flight events are rate-limited; supersession makes
@@ -606,6 +606,9 @@ export class StatusController {
         if (this._stopped() || this._blocked || !this._status)
             return;
         this._view.syncTlsBadge(this._tlsLastErrors, this._blocked);
+        // Rendering runs without a new signal; prune here so a slot whose
+        // lines stopped still leaves the rows.
+        pruneStaleSlots(this._liveSlots, Date.now() / 1000);
         const rows = statusRows(this._status, displayName(this._entry),
             [...this._liveSlots.values()]);
         this._view.applyRows(rows, this._unloading);

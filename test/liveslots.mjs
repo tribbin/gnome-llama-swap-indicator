@@ -5,7 +5,8 @@
 // liveslots.js has no shell imports, so this is a plain synchronous
 // harness. The timeout wrapper in tools/run-tests.sh is the hard watchdog,
 // as everywhere else (this gjs build has no in-process exit).
-import { applySlotSignal, SLOT_WINDOW_SEC } from '../extension/js/state/liveslots.js';
+import { applySlotSignal, pruneStaleSlots, SLOT_WINDOW_SEC }
+    from '../extension/js/state/liveslots.js';
 
 let failures = 0;
 let passes = 0;
@@ -72,6 +73,16 @@ async function main() {
     check('slots silent past the window drop out while fresh ones stay',
         !slots.has('tiny-b|0') && !slots.has('tiny-c|0')
         && slots.has('tiny-b|1'));
+
+    section('pruning without a signal');
+
+    const pruned = new Map();
+    applySlotSignal(pruned, 'tiny-a', { id: 0, start: true }, 100);
+    pruneStaleSlots(pruned, 100 + SLOT_WINDOW_SEC);
+    check('a slot at the window edge stays', pruned.has('tiny-a|0'));
+    pruneStaleSlots(pruned, 100 + SLOT_WINDOW_SEC + 1);
+    check('a slot silent past the window drops without a signal',
+        !pruned.has('tiny-a|0'));
 
     section('summary');
     print(`  ${passes} passed, ${failures} failed`);
