@@ -8,7 +8,8 @@
 // build has no in-process exit).
 import { hostFromUrl, isLoopbackHost, isTrusted, blockDecision,
          trustDialogCopy, isHttpsUrl, tlsCertReason,
-         tlsTrustDialogCopy } from '../extension/js/state/trust.js';
+         tlsTrustDialogCopy, OWNER_TRUST_NOTE }
+    from '../extension/js/state/trust.js';
 
 let failures = 0;
 let passes = 0;
@@ -151,6 +152,12 @@ check('the body says the key can be used under the user\'s name',
     copy.body.includes('under your name'), copy.body);
 check('the body points approval at controlled routes',
     copy.body.includes('LAN or VPN'), copy.body);
+const copyNote = trustDialogCopy('gate-test.invalid',
+    'Server URL: http://gate-test.invalid:9000', OWNER_TRUST_NOTE);
+check('the note reaches the body',
+    copyNote.body.includes('trusting its owner'), copyNote.body);
+check('the note is optional', !copy.body.includes('trusting its owner'),
+    copy.body);
 
 section('isHttpsUrl');
 const httpsCases = [
@@ -242,6 +249,8 @@ check('the body states the shared-list consequence',
     tlsCopy.body);
 check('the body points approval at controlled hosts',
     tlsCopy.body.includes('LAN, VPN or Tailscale network'), tlsCopy.body);
+check('the body carries the owner-trust note',
+    tlsCopy.body.includes('trusting its owner'), tlsCopy.body);
 // A non-unknown-CA reason must name the actual problem, not the
 // private-CA framing.
 const tlsCopyExpired = tlsTrustDialogCopy('tls-test.invalid',

@@ -5,8 +5,8 @@
 // and takes NAME from here for the configure button.
 
 import { displayName } from '../io/config.js';
-import { hostFromUrl, trustDialogCopy, tlsTrustDialogCopy }
-    from '../state/trust.js';
+import { hostFromUrl, trustDialogCopy, tlsTrustDialogCopy,
+         OWNER_TRUST_NOTE } from '../state/trust.js';
 import { showTrustDialog } from './dialogs.js';
 import { SharingControl } from './sharingcontrol.js';
 import { IndicatorView } from './indicatorview.js';
@@ -87,7 +87,8 @@ export class ServerIndicator {
         if (!host)
             return;
         showTrustDialog(
-            trustDialogCopy(host, `Server URL: ${this._serverUrl}`),
+            trustDialogCopy(host, `Server URL: ${this._serverUrl}`,
+                OWNER_TRUST_NOTE),
             () => this._controller.addTrustedHost(host));
     }
 
