@@ -616,6 +616,8 @@ async function main() {
     check('row text on', shareRowText('on') === 'Sharing: allowed');
     check('row text off', shareRowText('off') === 'Sharing: blocked');
     check('row text unknown', shareRowText(null) === 'Sharing: unknown');
+    check('row text uses the injected _',
+        shareRowText('on', (s) => `[${s}]`) === '[Sharing: allowed]');
     check('click on -> stop', shareClickAction('on') === 'stop');
     check('click off -> start', shareClickAction('off') === 'start');
     check('click unknown -> null', shareClickAction(null) === null);

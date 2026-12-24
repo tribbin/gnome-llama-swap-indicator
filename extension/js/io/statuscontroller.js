@@ -4,6 +4,8 @@
 // and the shell keeps composition, lifecycle and the approval dialogs.
 import GLib from 'gi://GLib';
 import Soup from 'gi://Soup';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { readConfig, writeConfig, displayName, urlParses,
          readReportedProxyHosts, writeReportedProxyHosts,
          readTlsObservations, writeTlsObservations } from './config.js';
@@ -24,6 +26,7 @@ import { LogStream } from './logstream.js';
 import { logState } from '../state/logstate.js';
 import { applySlotSignal, pruneStaleSlots } from '../state/liveslots.js';
 import { pruneUnloading } from '../state/unloadstate.js';
+import { fmt } from '../state/fmt.js';
 
 // Activity and in-flight events are rate-limited; supersession makes
 // dropped triggers harmless, since the next attempt reads the freshest
@@ -545,7 +548,7 @@ export class StatusController {
             this._apply({ kind: 'down', url: this._serverUrl });
             return;
         }
-        const info = tlsCertReason(tls.errors);
+        const info = tlsCertReason(tls.errors, _);
         const reason = info.reason || 'unknown error';
         const obs = tlsObservation(tls.errors, tls.cert, tls.host);
         this._tlsIssue = {
@@ -558,8 +561,8 @@ export class StatusController {
         // ClutterText renders \n as a line break (single-line mode is
         // off), so the menu row shows the two sentences on two lines.
         this._enterBlocked(
-            `Certificate not trusted (${reason}).\n`
-            + 'This route needs your approval.',
+            fmt(_('Certificate not trusted (%s).\n'
+                + 'This route needs your approval.'), reason),
             'tls');
         // One journal line per block, like the skipped-proxy line: a
         // blocked entry does not re-poll, so this cannot flood.
@@ -610,7 +613,7 @@ export class StatusController {
         // lines stopped still leaves the rows.
         pruneStaleSlots(this._liveSlots, Date.now() / 1000);
         const rows = statusRows(this._status, displayName(this._entry),
-            [...this._liveSlots.values()]);
+            [...this._liveSlots.values()], _);
         this._view.applyRows(rows, this._unloading);
         this._view.setIcon(rows.icon);
     }

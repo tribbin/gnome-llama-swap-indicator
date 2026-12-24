@@ -3,6 +3,7 @@
   "name": "llama-swap indicator",
   "description": "See the status of your llama-swap servers in the GNOME top bar.",
   "url": "https://github.com/tribbin/gnome-llama-swap-indicator",
+  "gettext-domain": "llama-swap-indicator@tribbin.github.io",
   "shell-version": [
     "46", "47", "48", "49", "50", "51"
   ]

@@ -8,7 +8,7 @@
 // build has no in-process exit).
 import { hostFromUrl, isLoopbackHost, isTrusted, blockDecision,
          trustDialogCopy, isHttpsUrl, tlsCertReason,
-         tlsTrustDialogCopy, OWNER_TRUST_NOTE }
+         tlsTrustDialogCopy, ownerTrustNote }
     from '../extension/js/state/trust.js';
 
 let failures = 0;
@@ -152,12 +152,27 @@ check('the body says the key can be used under the user\'s name',
     copy.body.includes('under your name'), copy.body);
 check('the body points approval at controlled routes',
     copy.body.includes('LAN or VPN'), copy.body);
+const identity = (s) => s;
 const copyNote = trustDialogCopy('gate-test.invalid',
-    'Server URL: http://gate-test.invalid:9000', OWNER_TRUST_NOTE);
+    'Server URL: http://gate-test.invalid:9000', identity,
+    ownerTrustNote(identity));
 check('the note reaches the body',
     copyNote.body.includes('trusting its owner'), copyNote.body);
 check('the note is optional', !copy.body.includes('trusting its owner'),
     copy.body);
+
+// The injected translation function is actually used: a marker _ shows up
+// in the copy, so the wrapping cannot silently disappear.
+const mark = (s) => `[${s}]`;
+const marked = trustDialogCopy('gate-test.invalid',
+    'Server URL: http://gate-test.invalid:9000', mark, ownerTrustNote(mark));
+check('the marker _ reaches the heading',
+    marked.heading === '[Trust the route to gate-test.invalid?]',
+    marked.heading);
+check('the marker _ reaches the body and the note',
+    marked.body.includes('[Plain HTTP sends')
+    && marked.body.includes('[Trusting a server also means'),
+    marked.body);
 
 section('isHttpsUrl');
 const httpsCases = [
@@ -251,6 +266,11 @@ check('the body points approval at controlled hosts',
     tlsCopy.body.includes('LAN, VPN or Tailscale network'), tlsCopy.body);
 check('the body carries the owner-trust note',
     tlsCopy.body.includes('trusting its owner'), tlsCopy.body);
+const markedTls = tlsTrustDialogCopy('tls-test.invalid',
+    'Server URL: https://tls-test.invalid:8443', null, 'expired', mark);
+check('the tls copy carries the marker and the clause',
+    markedTls.body.includes('[The system trust store')
+    && markedTls.body.includes('[it has expired]'), markedTls.body);
 // A non-unknown-CA reason must name the actual problem, not the
 // private-CA framing.
 const tlsCopyExpired = tlsTrustDialogCopy('tls-test.invalid',

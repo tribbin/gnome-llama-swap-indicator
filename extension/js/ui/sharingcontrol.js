@@ -4,14 +4,10 @@
 // cannot load this and tests must not import it.
 import GLib from 'gi://GLib';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from '../io/sharing.js';
-
-// The action rows' labels and the failure text; the text names no action
-// because nothing ran and the row's state is unchanged.
-const STOP_LABEL = 'Block sharing';
-const START_LABEL = 'Allow sharing';
-const FAILURE_TEXT = 'Sharing: command failed';
 
 // The plan decides which rows exist, the state is the last status read,
 // and the timers are the slow 30 s refresh, the ~2 s post-click refresh
@@ -42,18 +38,20 @@ export class SharingControl {
     // start, otherwise up to two action rows.
     build(menu) {
         if (this._plan.kind === 'toggle') {
-            this._row = new PopupMenu.PopupMenuItem(shareRowText(null));
+            this._row = new PopupMenu.PopupMenuItem(shareRowText(null, _));
             this._row.sensitive = false;
             this._stayOpen(this._row, () => this._toggled());
             menu.addMenuItem(this._row);
         } else if (this._plan.kind === 'actions') {
             if (this._plan.stop) {
-                this._stopRow = new PopupMenu.PopupMenuItem(STOP_LABEL);
+                this._stopRow =
+                    new PopupMenu.PopupMenuItem(_('Block sharing'));
                 this._stayOpen(this._stopRow, () => this._run('stop'));
                 menu.addMenuItem(this._stopRow);
             }
             if (this._plan.start) {
-                this._startRow = new PopupMenu.PopupMenuItem(START_LABEL);
+                this._startRow =
+                    new PopupMenu.PopupMenuItem(_('Allow sharing'));
                 this._stayOpen(this._startRow, () => this._run('start'));
                 menu.addMenuItem(this._startRow);
             }
@@ -111,28 +109,33 @@ export class SharingControl {
     }
 
     // Keep the labels and sensitivity in sync, including the pending and
-    // command-failure texts.
+    // command-failure texts. The failure text names no action: nothing
+    // ran and the row's state is unchanged.
     _paint() {
+        const failedText = this._failureRow
+            ? _('Sharing: command failed') : null;
         if (this._row) {
             let text;
             if (this._failureRow === this._row)
-                text = FAILURE_TEXT;
+                text = failedText;
             else if (this._target === null)
-                text = shareRowText(this._state);
+                text = shareRowText(this._state, _);
             else
                 text = this._target === 'on'
-                    ? 'Sharing: allowing...'
-                    : 'Sharing: blocking...';
+                    ? _('Sharing: allowing...')
+                    : _('Sharing: blocking...');
             this._row.label.set_text(text);
             this._row.sensitive = this._target === null
                 && shareToggleAvailable(this._plan, this._state);
         }
         if (this._stopRow)
             this._stopRow.label.set_text(
-                this._failureRow === this._stopRow ? FAILURE_TEXT : STOP_LABEL);
+                this._failureRow === this._stopRow
+                    ? failedText : _('Block sharing'));
         if (this._startRow)
             this._startRow.label.set_text(
-                this._failureRow === this._startRow ? FAILURE_TEXT : START_LABEL);
+                this._failureRow === this._startRow
+                    ? failedText : _('Allow sharing'));
     }
 
     // Show the failure text on the row whose command could not be parsed or

@@ -4,6 +4,8 @@
 import Clutter from 'gi://Clutter';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // The approval dialog's Shell shape, shared by both gates: the copy
 // and the confirm action differ, the dialog does not. The Shell's
@@ -16,7 +18,7 @@ export function showTrustDialog(copy, onConfirm) {
     });
     dialog.contentLayout.add_child(content);
     dialog.addButton({
-        label: 'Cancel',
+        label: _('Cancel'),
         action: () => dialog.close(),
         key: Clutter.KEY_Escape,
     });

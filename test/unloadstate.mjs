@@ -42,6 +42,13 @@ async function main() {
         busy.label === 'Unload tiny-a' && busy.active === false,
         JSON.stringify(busy));
 
+    // The injected translation function is actually used: a marker _ shows
+    // up in the chip label.
+    const mark = (s) => `[${s}]`;
+    const markedChip = unloadChip('tiny-a', true, false, mark);
+    check('the marker _ reaches the chip label',
+        markedChip.label === '[Unload tiny-a]', markedChip.label);
+
     section('pruneUnloading');
 
     const marks = new Set(['tiny-a', 'tiny-z', 'ghost']);

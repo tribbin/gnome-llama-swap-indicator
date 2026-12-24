@@ -7,6 +7,8 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import { gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { displayName, isPlaintextRemote } from '../io/config.js';
 import { isHttpsUrl, tlsCertReason } from '../state/trust.js';
 import { makeButton, makeDataRow, makeWarningRow, makeUnloadChip,
@@ -68,7 +70,7 @@ export class IndicatorView {
         this._tlsWarnLabel = null;
         this._approveItem = null;
         if (isPlaintextRemote(this._serverUrl)) {
-            this._warningItem = makeWarningRow('Unencrypted').item;
+            this._warningItem = makeWarningRow(_('Unencrypted')).item;
 
             // The blocked state's action: a normal clickable menu item (like
             // Unload/Open Web UI), shown only while the gate blocks. It
@@ -77,7 +79,7 @@ export class IndicatorView {
             // hidden: arming the block needs the key state, which only the
             // first poll's key read resolves. The margin-bottom keeps the
             // same gap to the separator the warning row left.
-            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
+            this._approveItem = new PopupMenu.PopupMenuItem(_('Approve route'));
             this._approveItem.style = 'margin-bottom: 6px;';
             this._on(this._approveItem, 'activate',
                 () => this._onApprove('plain'));
@@ -90,7 +92,7 @@ export class IndicatorView {
             this._tlsWarnLabel = tlsWarn.label;
             this._tlsWarnItem.actor.visible = false;
 
-            this._approveItem = new PopupMenu.PopupMenuItem('Approve route');
+            this._approveItem = new PopupMenu.PopupMenuItem(_('Approve route'));
             this._approveItem.style = 'margin-bottom: 6px;';
             this._on(this._approveItem, 'activate',
                 () => this._onApprove('tls'));
@@ -119,7 +121,7 @@ export class IndicatorView {
         // Unloading lives on the per-model chips, so the action group
         // keeps the route-level actions only.
 
-        this._open = new PopupMenu.PopupMenuItem('Open Web UI');
+        this._open = new PopupMenu.PopupMenuItem(_('Open Web UI'));
         this._on(this._open, 'activate', () => {
             // Throws when no application handles the URI.
             try {
@@ -136,7 +138,7 @@ export class IndicatorView {
         // "Add server…" is deliberately not here: "Settings" already opens
         // the prefs, which is the short path to that. The
         // no-servers configure menu offers both.
-        this._settings = new PopupMenu.PopupMenuItem('Settings');
+        this._settings = new PopupMenu.PopupMenuItem(_('Settings'));
         this._on(this._settings, 'activate',
             () => this._mgr.openPreferences());
         menu.addMenuItem(this._settings);
@@ -233,7 +235,7 @@ export class IndicatorView {
     syncTlsBadge(tlsLastErrors, blocked) {
         if (!this._tlsWarnItem)
             return;
-        const info = tlsCertReason(tlsLastErrors);
+        const info = tlsCertReason(tlsLastErrors, _);
         const show = !blocked && Boolean(info.badge);
         if (show)
             this._tlsWarnLabel.set_text(info.badge);
@@ -256,7 +258,7 @@ export class IndicatorView {
         this._nameItem.label.set_text(displayName(this._entry));
         this._nameItem.label.style = NAME_STYLE_BLOCKED;
         this._statusItem.label.set_text(notice
-            || 'This unencrypted network route needs your approval.');
+            || _('This unencrypted network route needs your approval.'));
         if (this._warningItem)
             this._warningItem.actor.visible = false;
         // The blocked state replaces the rows: the certificate warning

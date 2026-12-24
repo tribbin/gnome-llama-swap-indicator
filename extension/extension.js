@@ -14,7 +14,8 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { Extension, gettext as _ }
+    from 'resource:///org/gnome/shell/extensions/extension.js';
 import { readConfig, onChange, dispose as disposeConfig } from './js/io/config.js';
 import { invalidate } from './js/io/keyring.js';
 import { ServerIndicator, NAME } from './js/ui/serverindicator.js';
@@ -144,10 +145,10 @@ export default class LlamaSwapIndicator extends Extension {
         icon.set_gicon(Gio.FileIcon.new(Gio.File.new_for_path(file)));
 
         const menu = button.menu;
-        const addServer = new PopupMenu.PopupMenuItem('Add server\u2026');
+        const addServer = new PopupMenu.PopupMenuItem(_('Add server\u2026'));
         this._on(addServer, 'activate', () => this.openPreferences());
         menu.addMenuItem(addServer);
-        const settings = new PopupMenu.PopupMenuItem('Settings');
+        const settings = new PopupMenu.PopupMenuItem(_('Settings'));
         this._on(settings, 'activate', () => this.openPreferences());
         menu.addMenuItem(settings);
 

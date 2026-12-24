@@ -70,20 +70,23 @@ function generate() {
     }
     let src = new TextDecoder().decode(bytes);
 
-    const extImport = "import { ExtensionPreferences } from "
+    const extImport = "import { ExtensionPreferences, gettext as _ } from "
         + "'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';";
     if (!src.includes(extImport)) {
         print('FATAL: ExtensionPreferences import not found in prefs.js');
         return false;
     }
     // Stub with the real extension path baked in, so readConfig finds the
-    // JSON.stringify gives a correctly quoted JS string.
+    // JSON.stringify gives a correctly quoted JS string. The identity _
+    // stands in for the module's gettext: untranslated text keeps the
+    // prefs checks meaningful without translations.
     const stub = 'class ExtensionPreferences {\n'
         + '    constructor() {\n'
         + '        this.path = ' + JSON.stringify(EXT) + ';\n'
         + '        this.dir = this.path;\n'
         + '    }\n'
-        + '}';
+        + '}\n'
+        + 'const _ = (s) => s;';
     src = src.replace(extImport, stub);
     // The config store is the in-memory stub (see the header note), so the
     // harness can never write the live dconf; the keyring is stubbed too, so
@@ -92,6 +95,7 @@ function generate() {
     src = src.replace("from './js/io/config.js'", "from './config-stub.mjs'");
     src = src.replace("from './js/io/keyring.js'", "from './keyring-stub.mjs'");
     src = src.replace("from './js/state/trust.js'", "from '../extension/js/state/trust.js'");
+    src = src.replace("from './js/state/fmt.js'", "from '../extension/js/state/fmt.js'");
 
     GLib.file_set_contents(UNDER_TEST, src, -1);
     return true;
