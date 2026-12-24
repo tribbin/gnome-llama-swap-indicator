@@ -547,8 +547,9 @@ async function main() {
 
     section('sharing.js (status convention + plan)');
 
-    // Pure status convention: off/blocked first, then on/allowed, as whole
-    // words, case insensitive; empty output falls back to the exit code (0 = on).
+    // Pure status convention: exit status first (a failed command is
+    // unknown whatever it prints), then off/blocked before on/allowed as
+    // whole words, case insensitive; on exit 0, empty output is allowed.
     check('blocked -> off', parseShareState('blocked\n', 0) === 'off');
     check('allowed -> on', parseShareState('allowed\n', 0) === 'on');
     check('off -> off', parseShareState('off', 0) === 'off');
@@ -561,6 +562,11 @@ async function main() {
     check('empty output exit 1 -> unknown', parseShareState('', 1) === null);
     check('empty output exit 3 -> unknown', parseShareState('', 3) === null);
     check('unrecognized output -> unknown', parseShareState('huh', 0) === null);
+    check('nonzero exit with output -> unknown', parseShareState('on', 1) === null);
+    check('nonzero exit blocks output -> unknown',
+        parseShareState('blocked', 2) === null);
+    check('undetermined exit with output -> unknown',
+        parseShareState('allowed', -1) === null);
 
     // Whole-word matching: off/on embedded in a bigger word must not
     // read as that state; punctuation still forms a word boundary.
@@ -614,15 +620,27 @@ async function main() {
     check('expandArgv tolerates empty input',
         expandArgv([]).length === 0);
 
-    // shareRun hands the expanded argv to the caller's spawn.
+    // shareRun hands the expanded argv to the caller's spawn and reports
+    // whether the command launched.
     let spawnGot = null;
     const ran = shareRun({ shareStop: '~/git/tool.sh block' }, 'stop',
-        (cmd, args) => { spawnGot = [cmd, args]; });
+        (cmd, args) => { spawnGot = [cmd, args]; return true; });
     check('shareRun ran the command', ran === true);
     check('shareRun expanded ~ before spawning',
         Boolean(spawnGot) && spawnGot[0] === home + '/git/tool.sh' &&
             spawnGot[1].length === 1 && spawnGot[1][0] === 'block',
         JSON.stringify(spawnGot));
+
+    // A failed spawn or a malformed line reports false; a malformed line
+    // never reaches the spawn.
+    check('shareRun reports a failed spawn',
+        shareRun({ shareStop: 'true' }, 'stop', () => false) === false);
+    let malformedSpawned = false;
+    check('shareRun reports a malformed command without spawning',
+        shareRun({ shareStop: "echo 'unbalanced" }, 'stop', () => {
+            malformedSpawned = true;
+            return true;
+        }) === false && malformedSpawned === false);
 
     // Async status read against real commands (the subprocess path).
     await asyncOp('shareStatusAsync blocked -> off', (finish) => {
@@ -649,6 +667,16 @@ async function main() {
     await asyncOp('shareStatusAsync missing command -> unknown', (finish) => {
         shareStatusAsync({ shareStatus: 'nonexistent-cmd-xyz' }, (r) => {
             check('missing command -> unknown', Boolean(r) && r.state === null,
+                r ? JSON.stringify(r) : 'null');
+            finish(true);
+        });
+    });
+    // A malformed line must be answered, not thrown: the sharing row's
+    // pending guard waits for this callback before its next read.
+    await asyncOp('shareStatusAsync malformed status command -> unknown', (finish) => {
+        shareStatusAsync({ shareStatus: "echo 'unbalanced" }, (r) => {
+            check('malformed status command -> unknown',
+                Boolean(r) && r.state === null,
                 r ? JSON.stringify(r) : 'null');
             finish(true);
         });

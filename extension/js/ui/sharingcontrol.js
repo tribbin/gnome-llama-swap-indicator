@@ -7,10 +7,16 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { sharePlan, shareRowText, shareClickAction, shareToggleAvailable,
          shareStatusAsync, shareRun } from '../io/sharing.js';
 
+// The action rows' labels and the failure text; the text names no action
+// because nothing ran and the row's state is unchanged.
+const STOP_LABEL = 'Block sharing';
+const START_LABEL = 'Allow sharing';
+const FAILURE_TEXT = 'Sharing: command failed';
+
 // The plan decides which rows exist, the state is the last status read,
-// and the timers are the slow 30 s refresh plus the ~2 s post-click
-// refresh. log and stopped are injected: the indicator owns the journal
-// prefix and the lifecycle flag.
+// and the timers are the slow 30 s refresh, the ~2 s post-click refresh
+// and the failure text's revert. log and stopped are injected: the
+// indicator owns the journal prefix and the lifecycle flag.
 export class SharingControl {
     constructor(entry, mgr, log, stopped) {
         this._entry = entry;
@@ -26,7 +32,9 @@ export class SharingControl {
         this._timerId = null;
         this._refreshId = null;
         this._switchTimeoutId = null;
+        this._failureTimerId = null;
         this._target = null;
+        this._failureRow = null;
         this._handlers = [];
     }
 
@@ -40,12 +48,12 @@ export class SharingControl {
             menu.addMenuItem(this._row);
         } else if (this._plan.kind === 'actions') {
             if (this._plan.stop) {
-                this._stopRow = new PopupMenu.PopupMenuItem('Block sharing');
+                this._stopRow = new PopupMenu.PopupMenuItem(STOP_LABEL);
                 this._stayOpen(this._stopRow, () => this._run('stop'));
                 menu.addMenuItem(this._stopRow);
             }
             if (this._plan.start) {
-                this._startRow = new PopupMenu.PopupMenuItem('Allow sharing');
+                this._startRow = new PopupMenu.PopupMenuItem(START_LABEL);
                 this._stayOpen(this._startRow, () => this._run('start'));
                 menu.addMenuItem(this._startRow);
             }
@@ -81,6 +89,7 @@ export class SharingControl {
         this._clearTimer('_timerId');
         this._clearTimer('_refreshId');
         this._clearTimer('_switchTimeoutId');
+        this._clearTimer('_failureTimerId');
     }
 
     destroy() {
@@ -91,6 +100,7 @@ export class SharingControl {
         this._state = null;
         this._plan = null;
         this._target = null;
+        this._failureRow = null;
     }
 
     _clearTimer(field) {
@@ -100,18 +110,45 @@ export class SharingControl {
         }
     }
 
-    // Keep the label and sensitivity in sync, including while a toggle is
-    // waiting for its target state to appear.
+    // Keep the labels and sensitivity in sync, including the pending and
+    // command-failure texts.
     _paint() {
-        if (!this._row)
-            return;
-        this._row.label.set_text(this._target === null
-            ? shareRowText(this._state)
-            : this._target === 'on'
-                ? 'Sharing: allowing...'
-                : 'Sharing: blocking...');
-        this._row.sensitive = this._target === null
-            && shareToggleAvailable(this._plan, this._state);
+        if (this._row) {
+            let text;
+            if (this._failureRow === this._row)
+                text = FAILURE_TEXT;
+            else if (this._target === null)
+                text = shareRowText(this._state);
+            else
+                text = this._target === 'on'
+                    ? 'Sharing: allowing...'
+                    : 'Sharing: blocking...';
+            this._row.label.set_text(text);
+            this._row.sensitive = this._target === null
+                && shareToggleAvailable(this._plan, this._state);
+        }
+        if (this._stopRow)
+            this._stopRow.label.set_text(
+                this._failureRow === this._stopRow ? FAILURE_TEXT : STOP_LABEL);
+        if (this._startRow)
+            this._startRow.label.set_text(
+                this._failureRow === this._startRow ? FAILURE_TEXT : START_LABEL);
+    }
+
+    // Show the failure text on the row whose command could not be parsed or
+    // launched, then repaint after 4 s: long enough to read, short enough
+    // not to mask the state.
+    _showFailure(row) {
+        this._failureRow = row;
+        this._paint();
+        this._clearTimer('_failureTimerId');
+        this._failureTimerId = this._mgr.addTimeout(4, () => {
+            this._failureTimerId = null;
+            this._failureRow = null;
+            if (!this._stopped())
+                this._paint();
+            return false;
+        });
     }
 
     _scheduleRefresh() {
@@ -154,7 +191,7 @@ export class SharingControl {
     }
 
     // Keep the toggle insensitive until the status command confirms the new
-    // state, or for at most 20 s if the command fails or status stays stale.
+    // state, or for at most 20 s if the new state never appears.
     _toggled() {
         if (this._target !== null)
             return;
@@ -176,9 +213,22 @@ export class SharingControl {
 
     // Run the entry's stop or start command through the manager's spawn.
     // shareRun parses the command line (expanding a leading ~) and reports
-    // whether anything was actually run.
+    // whether it launched; a failure is journaled and shown on the row,
+    // never treated as an action in flight.
     _run(which) {
-        return shareRun(this._entry, which,
+        const ok = shareRun(this._entry, which,
             (cmd, args) => this._mgr.spawn(cmd, args));
+        if (!ok) {
+            this._log(`sharing ${which} command could not be run`);
+            this._showFailure(this._failureRowFor(which));
+        }
+        return ok;
+    }
+
+    // The toggle plan shares one row; the action plan has one per command.
+    _failureRowFor(which) {
+        if (this._plan.kind === 'toggle')
+            return this._row;
+        return which === 'stop' ? this._stopRow : this._startRow;
     }
 }
