@@ -44,14 +44,16 @@ export function sharePlan(entry) {
     return { kind: 'actions', stop: p.stop, start: p.start };
 }
 
-// Pure status convention. stdout is the status command's output, exitStatus
-// its exit code. Matches whole words only (word boundaries), so a bigger word
-// containing off/on does not read as that state. Returns 'on', 'off', or null
-// (unknown).
+// Pure status convention. The exit status is honored first: a failed
+// command reads as unknown whatever its output says. Output matches whole
+// words only (word boundaries), so a bigger word containing off/on does not
+// read as that state. Returns 'on', 'off', or null (unknown).
 export function parseShareState(stdout, exitStatus) {
+    if (exitStatus !== 0)
+        return null;
     const out = (stdout || '').trim();
     if (out === '')
-        return exitStatus === 0 ? 'on' : null;
+        return 'on';
     if (/\b(off|blocked)\b/i.test(out))
         return 'off';
     if (/\b(on|allowed)\b/i.test(out))
@@ -105,16 +107,21 @@ export function setStatusTimeoutForTest(ms) {
 }
 
 // Run a command line, capture stdout and the exit status, call cb with
-// { stdout, exitStatus } or { error }. A missing/non-executable command is
-// reported through cb, not thrown. A command that outlasts the status
-// timeout is answered with an error and its process is killed.
+// { stdout, exitStatus } or { error }. A malformed, missing or
+// non-executable command is reported through cb, not thrown. A command
+// that outlasts the status timeout is answered with an error and its
+// process is killed.
 function runCommand(cmdline, cb) {
-    const parsed = GLib.shell_parse_argv(cmdline);
-    const argv = expandArgv(parsed[1]);
-    if (!parsed[0] || argv.length === 0) {
-        cb({ error: 'could not parse command' });
+    // shell_parse_argv throws on a malformed line; it must become a cb
+    // answer, or the caller's pending guard never clears.
+    let parsed;
+    try {
+        parsed = GLib.shell_parse_argv(cmdline);
+    } catch (e) {
+        cb({ error: e.message });
         return;
     }
+    const argv = expandArgv(parsed[1]);
     let proc;
     try {
         proc = Gio.Subprocess.new(argv,
@@ -207,16 +214,19 @@ export function shareStatusAsync(entry, cb) {
 
 // Run an entry's stop or start command via the caller's spawn(cmd, args), so
 // the caller controls how subprocesses are launched and logged. Returns
-// whether a command was actually run.
+// whether the command launched: a malformed line or a failed spawn both
+// report false.
 export function shareRun(entry, which, spawn) {
     const p = shareParts(entry);
     const cmdline = which === 'stop' ? p.stop : p.start;
     if (!cmdline)
         return false;
-    const parsed = GLib.shell_parse_argv(cmdline);
-    const argv = expandArgv(parsed[1]);
-    if (!parsed[0] || argv.length === 0)
+    let parsed;
+    try {
+        parsed = GLib.shell_parse_argv(cmdline);
+    } catch (e) {
         return false;
-    spawn(argv[0], argv.slice(1));
-    return true;
+    }
+    const argv = expandArgv(parsed[1]);
+    return spawn(argv[0], argv.slice(1));
 }

@@ -189,14 +189,17 @@ export default class LlamaSwapIndicator extends Extension {
 
     // Share start/stop are the user's own argv. communicate reaps the
     // child. The first argument is stdin, which these commands do not use.
+    // Returns whether the process launched.
     spawn(cmd, args) {
         try {
             const proc = Gio.Subprocess.new([cmd].concat(args),
                 Gio.SubprocessFlags.STDOUT_SILENCE |
                 Gio.SubprocessFlags.STDERR_SILENCE);
             proc.communicate_utf8_async(null, null, () => {});
+            return true;
         } catch (e) {
             logError(e, 'llama-swap-indicator spawn');
+            return false;
         }
     }
 
