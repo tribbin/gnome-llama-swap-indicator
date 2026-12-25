@@ -1,0 +1,286 @@
+# Spanish translations for the llama-swap indicator package.
+# This file is distributed under the same license as the llama-swap
+# indicator package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/issues\n"
+"PO-Revision-Date: 2026-12-25 01:00+0100\n"
+"Last-Translator: Grok (AI-assisted, review recommended)\n"
+"Language-Team: Spanish <https://github.com/tribbin/gnome-llama-swap-indicator>\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Add server…"
+msgstr "Añadir servidor…"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+msgid "Sharing: allowed"
+msgstr "Uso compartido: permitido"
+
+msgid "Sharing: blocked"
+msgstr "Uso compartido: bloqueado"
+
+msgid "Sharing: unknown"
+msgstr "Uso compartido: desconocido"
+
+msgid "Certificate not trusted (%s).\nThis route needs your approval."
+msgstr "Certificado no confiable (%s).\nEsta ruta necesita su aprobación."
+
+msgid "idle"
+msgstr "inactivo"
+
+msgid "idle (%dm)"
+msgstr "inactivo (%dm)"
+
+msgid "idle (%dh)"
+msgstr "inactivo (%dh)"
+
+msgid "pre-filling"
+msgstr "prellenado"
+
+msgid "tok/s"
+msgstr "tok/s"
+
+msgid "generating"
+msgstr "generando"
+
+msgid "waiting"
+msgstr "en espera"
+
+msgid "(no model)"
+msgstr "(sin modelo)"
+
+msgid "loading"
+msgstr "cargando"
+
+msgid "unloading"
+msgstr "descargando"
+
+msgid "unknown"
+msgstr "desconocido"
+
+msgid "not configured"
+msgstr "no configurado"
+
+msgid "invalid URL"
+msgstr "URL no válida"
+
+msgid "down: not answering"
+msgstr "fuera de línea: no responde"
+
+msgid "auth failed"
+msgstr "autenticación fallida"
+
+msgid "server error (HTTP %d)"
+msgstr "error del servidor (HTTP %d)"
+
+msgid "server error"
+msgstr "error del servidor"
+
+msgid "Trusting a server also means trusting its owner: the server can send your key to another host."
+msgstr "Confiar en un servidor también significa confiar en su propietario: el servidor puede enviar su clave a otro host."
+
+msgid "Trust the route to %s?"
+msgstr "¿Confiar en la ruta a %s?"
+
+msgid "Plain HTTP sends your API key unencrypted: anyone on the route can take the key and use the AI server under your name."
+msgstr "HTTP sin cifrar envía su clave API sin cifrar: cualquiera en la ruta puede tomar la clave y usar el servidor de IA bajo su nombre."
+
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr "Solo apruebe rutas que controle o en las que confíe, como una LAN o VPN."
+
+msgid "I trust this route to %s"
+msgstr "Confío en esta ruta a %s"
+
+msgid "Certificate expired"
+msgstr "Certificado caducado"
+
+msgid "Hostname mismatch"
+msgstr "El nombre de host no coincide"
+
+msgid "Certificate not yet valid"
+msgstr "Certificado aún no válido"
+
+msgid "Certificate revoked"
+msgstr "Certificado revocado"
+
+msgid "Insecure certificate"
+msgstr "Certificado inseguro"
+
+msgid "Certificate problem"
+msgstr "Problema de certificado"
+
+msgid "it is self-signed or issued by a private CA, like a Tailscale or homelab setup"
+msgstr "está autofirmado o emitido por una CA privada, como una configuración Tailscale o homelab"
+
+msgid "it has expired"
+msgstr "ha caducado"
+
+msgid "its hostname does not match the certificate"
+msgstr "su nombre de host no coincide con el certificado"
+
+msgid "it is not yet valid"
+msgstr "aún no es válido"
+
+msgid "it has been revoked"
+msgstr "ha sido revocado"
+
+msgid "the system flags it as insecure"
+msgstr "el sistema lo marca como inseguro"
+
+msgid "the system does not say why"
+msgstr "el sistema no indica por qué"
+
+msgid "Certificate"
+msgstr "Certificado"
+
+msgid "Issued by"
+msgstr "Emitido por"
+
+msgid "Valid until"
+msgstr "Válido hasta"
+
+msgid "Trust the certificate for %s?"
+msgstr "¿Confiar en el certificado de %s?"
+
+msgid "The system trust store does not verify this certificate: %s. The connection stays encrypted, but anyone on the route could impersonate the server and read or alter your traffic, including your API key."
+msgstr "El almacén de confianza del sistema no verifica este certificado: %s. La conexión permanece cifrada, pero cualquiera en la ruta podría suplantar el servidor y leer o alterar su tráfico, incluida su clave API."
+
+msgid "Approving trusts whatever certificate this host presents, until you forget it, and also allows plain-HTTP routes to this host: both gates share one trusted list. Only approve hosts you control or trust, such as a LAN, VPN or Tailscale network."
+msgstr "Aprobar significa confiar en cualquier certificado que presente este host, hasta que lo olvide, y también permite rutas HTTP sin cifrar a este host: ambas puertas comparten una sola lista de confianza. Solo apruebe hosts que controle o en los que confíe, como una LAN, VPN o red Tailscale."
+
+msgid "I trust this host's certificate"
+msgstr "Confío en el certificado de este host"
+
+msgid "Unloading ..."
+msgstr "Descargando ..."
+
+msgid "Unload %s"
+msgstr "Descargar %s"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Unencrypted"
+msgstr "Sin cifrar"
+
+msgid "Approve route"
+msgstr "Aprobar ruta"
+
+msgid "Open Web UI"
+msgstr "Abrir interfaz web"
+
+msgid "This unencrypted network route needs your approval."
+msgstr "Esta ruta de red sin cifrar necesita su aprobación."
+
+msgid "Server URL"
+msgstr "URL del servidor"
+
+msgid "Block sharing"
+msgstr "Bloquear uso compartido"
+
+msgid "Allow sharing"
+msgstr "Permitir uso compartido"
+
+msgid "Sharing: command failed"
+msgstr "Uso compartido: comando fallido"
+
+msgid "Sharing: allowing..."
+msgstr "Uso compartido: permitiendo..."
+
+msgid "Sharing: blocking..."
+msgstr "Uso compartido: bloqueando..."
+
+msgid "Add server"
+msgstr "Añadir servidor"
+
+msgid "Servers"
+msgstr "Servidores"
+
+msgid "One panel icon per enabled server, in this order. Drag the handle on the left to reorder."
+msgstr "Un icono de panel por servidor habilitado, en este orden. Arrastre el asa de la izquierda para reordenar."
+
+msgid "Review and approve this HTTPS certificate"
+msgstr "Revisar y aprobar este certificado HTTPS"
+
+msgid "Review and approve this plain-HTTP route"
+msgstr "Revisar y aprobar esta ruta HTTP sin cifrar"
+
+msgid "New server"
+msgstr "Nuevo servidor"
+
+msgid "Drag to reorder"
+msgstr "Arrastrar para reordenar"
+
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr "HTTP sin cifrar envía la clave API y los prompts sin cifrar."
+
+msgid "The server's HTTPS certificate is not verified by the system trust store."
+msgstr "El certificado HTTPS del servidor no está verificado por el almacén de confianza del sistema."
+
+msgid "Show a panel icon and poll this server"
+msgstr "Mostrar un icono de panel y consultar periódicamente este servidor"
+
+msgid "Remove server"
+msgstr "Eliminar servidor"
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Server reports a proxy at %s, not trusted"
+msgstr "El servidor informa un proxy en %s, no confiable"
+
+msgid "The metrics fetch through that proxy would send the API key there, so it stays blocked. Approve the host to allow it."
+msgstr "La obtención de métricas a través de ese proxy enviaría la clave API allí, por lo que permanece bloqueado. Apruebe el host para permitirlo."
+
+msgid "Approve"
+msgstr "Aprobar"
+
+msgid "Review and approve the proxy host %s"
+msgstr "Revisar y aprobar el host proxy %s"
+
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr "El servidor \"%s\" informa este host como su proxy de métricas (%s)."
+
+msgid "Sharing control (optional)"
+msgstr "Control de uso compartido (opcional)"
+
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr "Scripts que el menú ejecuta para permitir, bloquear y comprobar el acceso a este servidor."
+
+msgid "Allow command"
+msgstr "Comando para permitir"
+
+msgid "Block command"
+msgstr "Comando para bloquear"
+
+msgid "Status command"
+msgstr "Comando de estado"
+
+msgid "Trusted hosts"
+msgstr "Hosts de confianza"
+
+msgid "Hosts you approved even though the system cannot verify the route: plain-HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An entry on an unapproved host is blocked until you approve it (plain HTTP only when it would carry an API key)."
+msgstr "Hosts que aprobó aunque el sistema no pueda verificar la ruta: hosts HTTP sin cifrar y hosts HTTPS con certificado autofirmado o de CA privada. Una entrada en un host no aprobado está bloqueada hasta que lo apruebe (HTTP sin cifrar solo cuando transportaría una clave API)."
+
+msgid "Forget"
+msgstr "Olvidar"
+
+msgid "Remove this host from the trusted list"
+msgstr "Eliminar este host de la lista de confianza"
+
+msgid "API key"
+msgstr "Clave API"
+
+msgid "Not saved: the keyring is unavailable"
+msgstr "No guardado: el llavero no está disponible"
