@@ -1,0 +1,286 @@
+# Simplified Chinese translations for the llama-swap indicator package.
+# This file is distributed under the same license as the llama-swap
+# indicator package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/issues\n"
+"PO-Revision-Date: 2026-12-25 01:00+0100\n"
+"Last-Translator: Grok (AI-assisted, review recommended)\n"
+"Language-Team: Chinese (Simplified) <https://github.com/tribbin/gnome-llama-swap-indicator>\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Add server…"
+msgstr "添加服务器…"
+
+msgid "Settings"
+msgstr "设置"
+
+msgid "Sharing: allowed"
+msgstr "共享：已允许"
+
+msgid "Sharing: blocked"
+msgstr "共享：已阻止"
+
+msgid "Sharing: unknown"
+msgstr "共享：未知"
+
+msgid "Certificate not trusted (%s).\nThis route needs your approval."
+msgstr "证书不受信任 (%s)。\n此路由需要您的批准。"
+
+msgid "idle"
+msgstr "空闲"
+
+msgid "idle (%dm)"
+msgstr "空闲（%d 分钟）"
+
+msgid "idle (%dh)"
+msgstr "空闲（%d 小时）"
+
+msgid "pre-filling"
+msgstr "预填充"
+
+msgid "tok/s"
+msgstr "tok/s"
+
+msgid "generating"
+msgstr "生成中"
+
+msgid "waiting"
+msgstr "等待中"
+
+msgid "(no model)"
+msgstr "（无模型）"
+
+msgid "loading"
+msgstr "加载中"
+
+msgid "unloading"
+msgstr "卸载中"
+
+msgid "unknown"
+msgstr "未知"
+
+msgid "not configured"
+msgstr "未配置"
+
+msgid "invalid URL"
+msgstr "无效 URL"
+
+msgid "down: not answering"
+msgstr "离线：无响应"
+
+msgid "auth failed"
+msgstr "认证失败"
+
+msgid "server error (HTTP %d)"
+msgstr "服务器错误 (HTTP %d)"
+
+msgid "server error"
+msgstr "服务器错误"
+
+msgid "Trusting a server also means trusting its owner: the server can send your key to another host."
+msgstr "信任某台服务器也意味着信任其所有者：服务器可以将您的密钥发送到其他主机。"
+
+msgid "Trust the route to %s?"
+msgstr "信任通往 %s 的路由？"
+
+msgid "Plain HTTP sends your API key unencrypted: anyone on the route can take the key and use the AI server under your name."
+msgstr "明文 HTTP 直接发送您的 API 密钥：路由上的任何人都可以获取密钥并以您的名义使用 AI 服务器。"
+
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr "仅批准您控制或信任的路由，例如局域网或 VPN。"
+
+msgid "I trust this route to %s"
+msgstr "我信任通往 %s 的这条路由"
+
+msgid "Certificate expired"
+msgstr "证书已过期"
+
+msgid "Hostname mismatch"
+msgstr "主机名不匹配"
+
+msgid "Certificate not yet valid"
+msgstr "证书尚未生效"
+
+msgid "Certificate revoked"
+msgstr "证书已吊销"
+
+msgid "Insecure certificate"
+msgstr "不安全证书"
+
+msgid "Certificate problem"
+msgstr "证书问题"
+
+msgid "it is self-signed or issued by a private CA, like a Tailscale or homelab setup"
+msgstr "它是自签名或由私有 CA 颁发的，例如 Tailscale 或家庭实验室环境"
+
+msgid "it has expired"
+msgstr "它已过期"
+
+msgid "its hostname does not match the certificate"
+msgstr "它的主机名与证书不匹配"
+
+msgid "it is not yet valid"
+msgstr "它尚未生效"
+
+msgid "it has been revoked"
+msgstr "它已被吊销"
+
+msgid "the system flags it as insecure"
+msgstr "系统将其标记为不安全"
+
+msgid "the system does not say why"
+msgstr "系统未说明原因"
+
+msgid "Certificate"
+msgstr "证书"
+
+msgid "Issued by"
+msgstr "颁发者"
+
+msgid "Valid until"
+msgstr "有效期至"
+
+msgid "Trust the certificate for %s?"
+msgstr "信任 %s 的证书？"
+
+msgid "The system trust store does not verify this certificate: %s. The connection stays encrypted, but anyone on the route could impersonate the server and read or alter your traffic, including your API key."
+msgstr "系统信任存储未验证此证书：%s。连接保持加密，但路由上的任何人都可以冒充服务器并读取或篡改您的流量，包括您的 API 密钥。"
+
+msgid "Approving trusts whatever certificate this host presents, until you forget it, and also allows plain-HTTP routes to this host: both gates share one trusted list. Only approve hosts you control or trust, such as a LAN, VPN or Tailscale network."
+msgstr "批准意味着信任此主机出示的任何证书，直到您忘记它，并且还允许到此主机的明文 HTTP 路由：两道关卡共享同一份受信任列表。仅批准您控制或信任的主机，例如局域网、VPN 或 Tailscale 网络。"
+
+msgid "I trust this host's certificate"
+msgstr "我信任此主机的证书"
+
+msgid "Unloading ..."
+msgstr "卸载中 ..."
+
+msgid "Unload %s"
+msgstr "卸载 %s"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Unencrypted"
+msgstr "未加密"
+
+msgid "Approve route"
+msgstr "批准路由"
+
+msgid "Open Web UI"
+msgstr "打开 Web UI"
+
+msgid "This unencrypted network route needs your approval."
+msgstr "此未加密的网络路由需要您的批准。"
+
+msgid "Server URL"
+msgstr "服务器 URL"
+
+msgid "Block sharing"
+msgstr "阻止共享"
+
+msgid "Allow sharing"
+msgstr "允许共享"
+
+msgid "Sharing: command failed"
+msgstr "共享：命令失败"
+
+msgid "Sharing: allowing..."
+msgstr "共享：正在允许..."
+
+msgid "Sharing: blocking..."
+msgstr "共享：正在阻止..."
+
+msgid "Add server"
+msgstr "添加服务器"
+
+msgid "Servers"
+msgstr "服务器"
+
+msgid "One panel icon per enabled server, in this order. Drag the handle on the left to reorder."
+msgstr "每个已启用的服务器显示一个面板图标，按此顺序排列。拖动左侧手柄以重新排序。"
+
+msgid "Review and approve this HTTPS certificate"
+msgstr "审查并批准此 HTTPS 证书"
+
+msgid "Review and approve this plain-HTTP route"
+msgstr "审查并批准此明文 HTTP 路由"
+
+msgid "New server"
+msgstr "新服务器"
+
+msgid "Drag to reorder"
+msgstr "拖动以重新排序"
+
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr "明文 HTTP 直接发送 API 密钥和提示词。"
+
+msgid "The server's HTTPS certificate is not verified by the system trust store."
+msgstr "服务器的 HTTPS 证书未被系统信任存储验证。"
+
+msgid "Show a panel icon and poll this server"
+msgstr "显示面板图标并定期轮询此服务器"
+
+msgid "Remove server"
+msgstr "移除服务器"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Server reports a proxy at %s, not trusted"
+msgstr "服务器报告 %s 处的代理，不受信任"
+
+msgid "The metrics fetch through that proxy would send the API key there, so it stays blocked. Approve the host to allow it."
+msgstr "通过该代理获取指标会将 API 密钥发送到那里，因此会保持阻止状态。批准该主机后才能允许。"
+
+msgid "Approve"
+msgstr "批准"
+
+msgid "Review and approve the proxy host %s"
+msgstr "审查并批准代理主机 %s"
+
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr "服务器“%s”将此主机报告为其指标代理 (%s)。"
+
+msgid "Sharing control (optional)"
+msgstr "共享控制（可选）"
+
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr "菜单将运行这些脚本，以允许、阻止并检查对此服务器的访问。"
+
+msgid "Allow command"
+msgstr "用于允许的命令"
+
+msgid "Block command"
+msgstr "用于阻止的命令"
+
+msgid "Status command"
+msgstr "状态命令"
+
+msgid "Trusted hosts"
+msgstr "受信任主机"
+
+msgid "Hosts you approved even though the system cannot verify the route: plain-HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An entry on an unapproved host is blocked until you approve it (plain HTTP only when it would carry an API key)."
+msgstr "即使系统无法验证路由，您仍批准的主机：明文 HTTP 主机以及带有自签名或私有 CA 证书的 HTTPS 主机。未批准主机上的条目将被阻止，直到您批准它（明文 HTTP 仅在会携带 API 密钥时）。"
+
+msgid "Forget"
+msgstr "忘记"
+
+msgid "Remove this host from the trusted list"
+msgstr "从受信任列表中移除此主机"
+
+msgid "API key"
+msgstr "API 密钥"
+
+msgid "Not saved: the keyring is unavailable"
+msgstr "未保存：密钥环不可用"

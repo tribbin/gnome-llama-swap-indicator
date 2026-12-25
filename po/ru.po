@@ -1,0 +1,286 @@
+# Russian translations for the llama-swap indicator package.
+# This file is distributed under the same license as the llama-swap
+# indicator package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/issues\n"
+"PO-Revision-Date: 2026-12-25 01:00+0100\n"
+"Last-Translator: Grok (AI-assisted, review recommended)\n"
+"Language-Team: Russian <https://github.com/tribbin/gnome-llama-swap-indicator>\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Add server…"
+msgstr "Добавить сервер…"
+
+msgid "Settings"
+msgstr "Настройки"
+
+msgid "Sharing: allowed"
+msgstr "Общий доступ: разрешён"
+
+msgid "Sharing: blocked"
+msgstr "Общий доступ: заблокирован"
+
+msgid "Sharing: unknown"
+msgstr "Общий доступ: неизвестно"
+
+msgid "Certificate not trusted (%s).\nThis route needs your approval."
+msgstr "Сертификат не доверенный (%s).\nЭтот маршрут требует вашего одобрения."
+
+msgid "idle"
+msgstr "неактивен"
+
+msgid "idle (%dm)"
+msgstr "неактивен (%d мин)"
+
+msgid "idle (%dh)"
+msgstr "неактивен (%d ч)"
+
+msgid "pre-filling"
+msgstr "префилл"
+
+msgid "tok/s"
+msgstr "ток/с"
+
+msgid "generating"
+msgstr "генерация"
+
+msgid "waiting"
+msgstr "ожидание"
+
+msgid "(no model)"
+msgstr "(нет модели)"
+
+msgid "loading"
+msgstr "загрузка"
+
+msgid "unloading"
+msgstr "выгрузка"
+
+msgid "unknown"
+msgstr "неизвестно"
+
+msgid "not configured"
+msgstr "не настроено"
+
+msgid "invalid URL"
+msgstr "неверный URL"
+
+msgid "down: not answering"
+msgstr "недоступен: не отвечает"
+
+msgid "auth failed"
+msgstr "ошибка аутентификации"
+
+msgid "server error (HTTP %d)"
+msgstr "ошибка сервера (HTTP %d)"
+
+msgid "server error"
+msgstr "ошибка сервера"
+
+msgid "Trusting a server also means trusting its owner: the server can send your key to another host."
+msgstr "Доверять серверу также означает доверять его владельцу: сервер может отправить ваш ключ на другой хост."
+
+msgid "Trust the route to %s?"
+msgstr "Доверять маршруту к %s?"
+
+msgid "Plain HTTP sends your API key unencrypted: anyone on the route can take the key and use the AI server under your name."
+msgstr "Незашифрованный HTTP отправляет ваш API-ключ в открытом виде: любой на маршруте может перехватить ключ и использовать ИИ-сервер от вашего имени."
+
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr "Одобряйте только маршруты, которые вы контролируете или которым доверяете, например LAN или VPN."
+
+msgid "I trust this route to %s"
+msgstr "Я доверяю этому маршруту к %s"
+
+msgid "Certificate expired"
+msgstr "Срок действия сертификата истёк"
+
+msgid "Hostname mismatch"
+msgstr "Имя хоста не совпадает"
+
+msgid "Certificate not yet valid"
+msgstr "Сертификат ещё не действителен"
+
+msgid "Certificate revoked"
+msgstr "Сертификат отозван"
+
+msgid "Insecure certificate"
+msgstr "Небезопасный сертификат"
+
+msgid "Certificate problem"
+msgstr "Проблема с сертификатом"
+
+msgid "it is self-signed or issued by a private CA, like a Tailscale or homelab setup"
+msgstr "он самоподписанный или выдан частным УЦ, как в настройке Tailscale или домашней лаборатории"
+
+msgid "it has expired"
+msgstr "срок его действия истёк"
+
+msgid "its hostname does not match the certificate"
+msgstr "его имя хоста не совпадает с сертификатом"
+
+msgid "it is not yet valid"
+msgstr "он ещё не действителен"
+
+msgid "it has been revoked"
+msgstr "он был отозван"
+
+msgid "the system flags it as insecure"
+msgstr "система помечает его как небезопасный"
+
+msgid "the system does not say why"
+msgstr "система не указывает причину"
+
+msgid "Certificate"
+msgstr "Сертификат"
+
+msgid "Issued by"
+msgstr "Выдан"
+
+msgid "Valid until"
+msgstr "Действителен до"
+
+msgid "Trust the certificate for %s?"
+msgstr "Доверять сертификату для %s?"
+
+msgid "The system trust store does not verify this certificate: %s. The connection stays encrypted, but anyone on the route could impersonate the server and read or alter your traffic, including your API key."
+msgstr "Хранилище доверия системы не проверяет этот сертификат: %s. Соединение остаётся зашифрованным, но любой на маршруте может выдать себя за сервер и прочитать или изменить ваш трафик, включая API-ключ."
+
+msgid "Approving trusts whatever certificate this host presents, until you forget it, and also allows plain-HTTP routes to this host: both gates share one trusted list. Only approve hosts you control or trust, such as a LAN, VPN or Tailscale network."
+msgstr "Одобрение означает доверие любому сертификату, который представляет этот хост, пока вы его не забудете, и также разрешает незашифрованные HTTP-маршруты к этому хосту: оба барьера используют один список доверенных. Одобряйте только хосты, которые вы контролируете или которым доверяете, например LAN, VPN или сеть Tailscale."
+
+msgid "I trust this host's certificate"
+msgstr "Я доверяю сертификату этого хоста"
+
+msgid "Unloading ..."
+msgstr "Выгрузка ..."
+
+msgid "Unload %s"
+msgstr "Выгрузить %s"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Unencrypted"
+msgstr "Незашифровано"
+
+msgid "Approve route"
+msgstr "Одобрить маршрут"
+
+msgid "Open Web UI"
+msgstr "Открыть веб-интерфейс"
+
+msgid "This unencrypted network route needs your approval."
+msgstr "Этот незашифрованный сетевой маршрут требует вашего одобрения."
+
+msgid "Server URL"
+msgstr "URL сервера"
+
+msgid "Block sharing"
+msgstr "Заблокировать общий доступ"
+
+msgid "Allow sharing"
+msgstr "Разрешить общий доступ"
+
+msgid "Sharing: command failed"
+msgstr "Общий доступ: команда не выполнена"
+
+msgid "Sharing: allowing..."
+msgstr "Общий доступ: разрешение..."
+
+msgid "Sharing: blocking..."
+msgstr "Общий доступ: блокировка..."
+
+msgid "Add server"
+msgstr "Добавить сервер"
+
+msgid "Servers"
+msgstr "Серверы"
+
+msgid "One panel icon per enabled server, in this order. Drag the handle on the left to reorder."
+msgstr "Одна иконка панели на включённый сервер, в этом порядке. Перетащите маркер слева, чтобы изменить порядок."
+
+msgid "Review and approve this HTTPS certificate"
+msgstr "Проверить и одобрить этот HTTPS-сертификат"
+
+msgid "Review and approve this plain-HTTP route"
+msgstr "Проверить и одобрить этот незашифрованный HTTP-маршрут"
+
+msgid "New server"
+msgstr "Новый сервер"
+
+msgid "Drag to reorder"
+msgstr "Перетащить для изменения порядка"
+
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr "Незашифрованный HTTP отправляет API-ключ и промпты в открытом виде."
+
+msgid "The server's HTTPS certificate is not verified by the system trust store."
+msgstr "HTTPS-сертификат сервера не проверяется хранилищем доверия системы."
+
+msgid "Show a panel icon and poll this server"
+msgstr "Показывать иконку панели и периодически опрашивать этот сервер"
+
+msgid "Remove server"
+msgstr "Удалить сервер"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Server reports a proxy at %s, not trusted"
+msgstr "Сервер сообщает прокси на %s, не доверенный"
+
+msgid "The metrics fetch through that proxy would send the API key there, so it stays blocked. Approve the host to allow it."
+msgstr "Получение метрик через этот прокси отправило бы API-ключ туда, поэтому он остаётся заблокированным. Одобрите хост, чтобы разрешить."
+
+msgid "Approve"
+msgstr "Одобрить"
+
+msgid "Review and approve the proxy host %s"
+msgstr "Проверить и одобрить хост прокси %s"
+
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr "Сервер «%s» сообщает этот хост как свой прокси метрик (%s)."
+
+msgid "Sharing control (optional)"
+msgstr "Управление общим доступом (необязательно)"
+
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr "Скрипты, которые меню запускает, чтобы разрешить, заблокировать и проверить доступ к этому серверу."
+
+msgid "Allow command"
+msgstr "Команда разрешения"
+
+msgid "Block command"
+msgstr "Команда блокировки"
+
+msgid "Status command"
+msgstr "Команда статуса"
+
+msgid "Trusted hosts"
+msgstr "Доверенные хосты"
+
+msgid "Hosts you approved even though the system cannot verify the route: plain-HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An entry on an unapproved host is blocked until you approve it (plain HTTP only when it would carry an API key)."
+msgstr "Хосты, которые вы одобрили, хотя система не может проверить маршрут: незашифрованные HTTP-хосты и HTTPS-хосты с самоподписанным или частным сертификатом УЦ. Запись на не одобренном хосте заблокирована, пока вы её не одобрите (незашифрованный HTTP только если он несёт API-ключ)."
+
+msgid "Forget"
+msgstr "Забыть"
+
+msgid "Remove this host from the trusted list"
+msgstr "Удалить этот хост из списка доверенных"
+
+msgid "API key"
+msgstr "API-ключ"
+
+msgid "Not saved: the keyring is unavailable"
+msgstr "Не сохранено: связка ключей недоступна"
