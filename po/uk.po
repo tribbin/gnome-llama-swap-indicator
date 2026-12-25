@@ -1,0 +1,324 @@
+# Ukrainian translations for the llama-swap indicator package.
+# This file is distributed under the same license as the llama-swap
+# indicator package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: llama-swap indicator\n"
+"Report-Msgid-Bugs-To: https://github.com/tribbin/gnome-llama-swap-indicator/issues\n"
+"PO-Revision-Date: 2026-12-25 22:00+0100\n"
+"Last-Translator: Sveta (native review; drafted by Grok, AI-assisted)\n"
+"Language-Team: Ukrainian <https://github.com/tribbin/gnome-llama-swap-indicator>\n"
+"Language: uk\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Add server…"
+msgstr "Додати сервер…"
+
+msgid "Settings"
+msgstr "Налаштування"
+
+msgid "Sharing: allowed"
+msgstr "Спільний доступ: дозволено"
+
+msgid "Sharing: blocked"
+msgstr "Спільний доступ: заблоковано"
+
+msgid "Sharing: unknown"
+msgstr "Спільний доступ: невідомо"
+
+msgid ""
+"Certificate not trusted (%s).\n"
+"This route needs your approval."
+msgstr ""
+"Сертифікат не є довіреним (%s).\n"
+"Маршрут потребує вашого підтвердження."
+
+msgid "idle"
+msgstr "неактивний"
+
+msgid "idle (%dm)"
+msgstr "неактивний (%d хв)"
+
+msgid "idle (%dh)"
+msgstr "неактивний (%d год)"
+
+msgid "pre-filling"
+msgstr "передзаповнення"
+
+msgid "tok/s"
+msgstr "ток/сек"
+
+msgid "generating"
+msgstr "генерація"
+
+msgid "waiting"
+msgstr "очікування"
+
+msgid "(no model)"
+msgstr "(немає моделі)"
+
+msgid "loading"
+msgstr "завантаження"
+
+msgid "unloading"
+msgstr "вивантаження"
+
+msgid "unknown"
+msgstr "невідомо"
+
+msgid "not configured"
+msgstr "не налаштовано"
+
+msgid "invalid URL"
+msgstr "неправильний URL"
+
+msgid "down: not answering"
+msgstr "офлайн: не відповідає"
+
+msgid "auth failed"
+msgstr "помилка автентифікації"
+
+msgid "server error (HTTP %d)"
+msgstr "помилка сервера (HTTP %d)"
+
+msgid "server error"
+msgstr "помилка сервера"
+
+msgid ""
+"Trusting a server also means trusting its owner: the server can send your "
+"key to another host."
+msgstr ""
+"Довіра до сервера означає також довіру до його власника: сервер може надіслати ваш ключ на інший хост."
+
+msgid "Trust the route to %s?"
+msgstr "Довіряти маршруту %s?"
+
+msgid ""
+"Plain HTTP sends your API key unencrypted: anyone on the route can take the "
+"key and use the AI server under your name."
+msgstr ""
+"Звичайний HTTP надсилає ваш API-ключ без шифрування: будь-хто на маршруті може перехопити ключ і використовувати AI-сервер від вашого імені."
+
+msgid "Only approve routes you control or trust, such as a LAN or VPN."
+msgstr ""
+"Схвалюйте лише маршрути, які ви контролюєте або яким довіряєте, наприклад локальну мережу чи VPN."
+
+msgid "I trust this route to %s"
+msgstr "Я довіряю цьому маршруту %s"
+
+msgid "Certificate expired"
+msgstr "Сертифікат протерміновано"
+
+msgid "Hostname mismatch"
+msgstr "Невідповідність імені хоста"
+
+msgid "Certificate not yet valid"
+msgstr "Сертифікат не дійсний"
+
+msgid "Certificate revoked"
+msgstr "Сертифікат відкликано"
+
+msgid "Insecure certificate"
+msgstr "Небезпечний сертифікат"
+
+msgid "Certificate problem"
+msgstr "Проблема з сертифікатом"
+
+msgid ""
+"it is self-signed or issued by a private CA, like a Tailscale or homelab "
+"setup"
+msgstr ""
+"Сертифікат самопідписаний або виданий приватним CA, як у налаштуванні Tailscale чи homelab"
+
+msgid "it has expired"
+msgstr "термін дії сертифікату закінчився"
+
+msgid "its hostname does not match the certificate"
+msgstr "імʼя хоста не відповідає сертифікату"
+
+msgid "it is not yet valid"
+msgstr "Сертифікат не дійсний"
+
+msgid "it has been revoked"
+msgstr "Сертифікат відкликано"
+
+msgid "the system flags it as insecure"
+msgstr "система позначає сертифікат як небезпечний"
+
+msgid "the system does not say why"
+msgstr "система не вказує причину"
+
+msgid "Certificate"
+msgstr "Сертифікат"
+
+msgid "Issued by"
+msgstr "Видано"
+
+msgid "Valid until"
+msgstr "Дійсний до"
+
+msgid "Trust the certificate for %s?"
+msgstr "Довіряти сертифікату для %s?"
+
+msgid ""
+"The system trust store does not verify this certificate: %s. The connection "
+"stays encrypted, but anyone on the route could impersonate the server and "
+"read or alter your traffic, including your API key."
+msgstr ""
+"Сховище довіри системи не перевіряє даний сертифікат: %s. Зʼєднання залишається зашифрованим, але будь-хто на маршруті може видати себе за сервер і прочитати або змінити ваш трафік, включно з API-ключем."
+
+msgid ""
+"Approving trusts whatever certificate this host presents, until you forget "
+"it, and also allows plain-HTTP routes to this host: both gates share one "
+"trusted list. Only approve hosts you control or trust, such as a LAN, VPN or "
+"Tailscale network."
+msgstr ""
+"Схвалення означає довіру до будь-якого сертифіката, який предʼявляє цей хост, доки ви його не забудете, і також дозволяє звичайні HTTP-маршрути: обидва шлюзи спільно використовують один список довіри. Схвалюйте лише хости, які ви контролюєте або яким довіряєте, наприклад локальну мережу, VPN чи мережу Tailscale."
+
+msgid "I trust this host's certificate"
+msgstr "Я довіряю сертифікату цього хоста"
+
+msgid "Unloading ..."
+msgstr "Вивантаження..."
+
+msgid "Unload %s"
+msgstr "Вивантажити %s"
+
+msgid "Cancel"
+msgstr "Скасувати"
+
+msgid "Unencrypted"
+msgstr "Незашифровано"
+
+msgid "Approve route"
+msgstr "Схвалити маршрут"
+
+msgid "Open Web UI"
+msgstr "Відкрити вебінтерфейс"
+
+msgid "This unencrypted network route needs your approval."
+msgstr "Цей незашифрований мережевий маршрут потребує вашого погодження."
+
+msgid "Server URL"
+msgstr "URL сервера"
+
+msgid "Block sharing"
+msgstr "Заблокувати спільний доступ"
+
+msgid "Allow sharing"
+msgstr "Дозволити спільний доступ"
+
+msgid "Sharing: command failed"
+msgstr "Спільний доступ: команда не виконана"
+
+msgid "Sharing: allowing..."
+msgstr "Спільний доступ: дозвіл..."
+
+msgid "Sharing: blocking..."
+msgstr "Спільний доступ: блокування..."
+
+msgid "Add server"
+msgstr "Додати сервер"
+
+msgid "Servers"
+msgstr "Сервери"
+
+msgid ""
+"One panel icon per enabled server, in this order. Drag the handle on the "
+"left to reorder."
+msgstr ""
+"Одна піктограма панелі на кожен увімкнений сервер у цьому порядку. "
+"Перетягніть маркер ліворуч, щоб змінити порядок."
+
+msgid "Review and approve this HTTPS certificate"
+msgstr "Переглянути та схвалити HTTPS-сертифікат"
+
+msgid "Review and approve this plain-HTTP route"
+msgstr "Переглянути та схвалити звичайний HTTP-маршрут"
+
+msgid "New server"
+msgstr "Новий сервер"
+
+msgid "Drag to reorder"
+msgstr "Перетягніть, щоб змінити порядок"
+
+msgid "Plain HTTP sends the API key and prompts unencrypted."
+msgstr "Звичайний HTTP надсилає API-ключ і запити без шифрування."
+
+msgid ""
+"The server's HTTPS certificate is not verified by the system trust store."
+msgstr ""
+"HTTPS-сертифікат сервера не перевірено сховищем довіри системи."
+
+msgid "Show a panel icon and poll this server"
+msgstr "Показати піктограму панелі та опитувати цей сервер"
+
+msgid "Remove server"
+msgstr "Видалити сервер"
+
+msgid "Name"
+msgstr "Назва"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Server reports a proxy at %s, not trusted"
+msgstr "Сервер повідомляє про проксі на %s, не є довіреним"
+
+msgid ""
+"The metrics fetch through that proxy would send the API key there, so it "
+"stays blocked. Approve the host to allow it."
+msgstr ""
+"Отримання метрик через проксі надішле API-ключ. Залишається заблокованим. Схваліть хост, щоб дозволити операцію."
+
+msgid "Approve"
+msgstr "Схвалити"
+
+msgid "Review and approve the proxy host %s"
+msgstr "Переглянути та схвалити проксі-хост %s"
+
+msgid "Server \"%s\" reports this host as its metrics proxy (%s)."
+msgstr "Сервер «%s» повідомляє про цей хост як проксі метрик (%s)."
+
+msgid "Sharing control (optional)"
+msgstr "Керування спільним доступом (необовʼязково)"
+
+msgid "Scripts the menu runs to allow, block, and check access to this server."
+msgstr ""
+"Скрипти меню, щоб дозволити, заблокувати та перевірити доступ до сервера."
+
+msgid "Allow command"
+msgstr "Дозволити"
+
+msgid "Block command"
+msgstr "Блокувати"
+
+msgid "Status command"
+msgstr "Статус"
+
+msgid "Trusted hosts"
+msgstr "Довірені хости"
+
+msgid ""
+"Hosts you approved even though the system cannot verify the route: plain-"
+"HTTP hosts, and HTTPS hosts with a self-signed or private-CA certificate. An "
+"entry on an unapproved host is blocked until you approve it (plain HTTP only "
+"when it would carry an API key)."
+msgstr ""
+"Хости, які ви схвалили, хоча система не може перевірити маршрут: хости звичайного HTTP та HTTPS із самопідписаним або приватним CA-сертифікатом. Запис для несхваленого хоста блокується, доки ви його не схвалите (звичайний HTTP лише тоді, коли він містить API-ключ)."
+
+msgid "Forget"
+msgstr "Забути"
+
+msgid "Remove this host from the trusted list"
+msgstr "Видалити цей хост зі списку довірених"
+
+msgid "API key"
+msgstr "API-ключ"
+
+msgid "Not saved: the keyring is unavailable"
+msgstr "Не збережено: вʼязка ключів недоступна"
