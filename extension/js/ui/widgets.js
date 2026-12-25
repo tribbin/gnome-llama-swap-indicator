@@ -80,6 +80,9 @@ export function makeWarningRow(text) {
     });
     badge.add_child(label);
     item.add_child(badge);
+    // label_actor names the row for screen readers: the label is nested
+    // in the badge box, so the base item does not wire it up itself.
+    item.label_actor = label;
     return { item, label };
 }
 
@@ -118,7 +121,11 @@ export function makeUnloadChip(model, enabled, unloading, onUnload) {
     if (!active)
         label.style = CHIP_DISABLED_LABEL_STYLE;
     chip.add_child(label);
+    // The label is added by hand, so neither the row nor the chip button
+    // gets a name from the defaults: wire label_actor on both.
+    item.label_actor = label;
     if (active) {
+        chip.label_actor = label;
         chip.connect('clicked', () => onUnload(model));
         chip.connect('notify::hover', () => {
             chip.style = chip.hover ? CHIP_HOVER_STYLE : CHIP_STYLE;
