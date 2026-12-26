@@ -385,6 +385,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 icon_name: 'list-drag-handle-symbolic',
                 tooltip_text: _('Drag to reorder'),
             });
+            // Icon-only buttons need an explicit accessible label.
+            handle.update_property([Gtk.AccessibleProperty.LABEL],
+                [handle.tooltip_text]);
             handle.add_css_class('flat');
             const drag = new Gtk.DragSource({ actions: Gdk.DragAction.MOVE });
             drag.connect('prepare', () => {
@@ -506,6 +509,9 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 icon_name: 'user-trash-symbolic',
                 tooltip_text: _('Remove server'),
             });
+            // Icon-only buttons need an explicit accessible label.
+            deleteBtn.update_property([Gtk.AccessibleProperty.LABEL],
+                [deleteBtn.tooltip_text]);
             deleteBtn.add_css_class('flat');
             deleteBtn.connect('clicked', () => remove(index));
             row.add_suffix(deleteBtn);
