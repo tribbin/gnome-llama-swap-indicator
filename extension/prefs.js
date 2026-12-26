@@ -18,6 +18,7 @@ import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
          isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, ownerTrustNote }
     from './js/state/trust.js';
 import { fmt } from './js/state/fmt.js';
+import { ensurePrefsCss } from './js/prefs/css.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -33,14 +34,6 @@ export function computeReorder(list, fromIndex, toIndex, insertBefore) {
     out.splice(insertIdx, 0, item);
     return out;
 }
-
-// The drop-hint CSS is display-global, so register it only once even if the
-// dialog is filled more than once in the same process.
-let dropHintCssAdded = false;
-// Same for the plaintext-warning tint.
-let warnTintCssAdded = false;
-// Same for the sharing card and arrow.
-let sharingCssAdded = false;
 
 // The expander arrow is a template child; find it by its CSS class
 // rather than reaching into privates. Returns null when the tree holds
@@ -265,60 +258,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             return true;
         };
 
-        // Drop-position feedback: while a drag hovers a row, mark the edge
-        // the row would be inserted at (top = before, bottom = after), the
-        // same y < h/2 decision handleDrop makes. The CSS is registered once;
-        // each row's DropTarget toggles the classes.
-        if (!dropHintCssAdded) {
-            const dropHintCss = new Gtk.CssProvider();
-            dropHintCss.load_from_string(
-                '.drop-before { box-shadow: inset 0 3px 0 0 #3584e4; }'
-                + '.drop-after { box-shadow: inset 0 -3px 0 0 #3584e4; }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), dropHintCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            dropHintCssAdded = true;
-        }
-        if (!warnTintCssAdded) {
-            // The plaintext and certificate tints, and the blocked marking.
-            // The expander row's title label carries the `title` class
-            // inside the row's header, which is what the gray scopes to;
-            // #9a9996 is a legacy GTK gray that reads as dimmed on light
-            // and dark alike.
-            const warnTintCss = new Gtk.CssProvider();
-            warnTintCss.load_from_string(
-                '.plaintext-warning { color: #cd9309; }'
-                + '.tls-warning { color: #cd9309; }'
-                + '.route-blocked label.title { color: #9a9996; }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), warnTintCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            warnTintCssAdded = true;
-        }
-        if (!sharingCssAdded) {
-            // The sharing unit, header and commands alike, is one tinted
-            // card: the tint and the inset live on the expander's own box,
-            // a plain child, because GtkListBox ignores margins on its rows
-            // and the header is not a row of the content list. currentColor
-            // keeps the tint right in light and dark, the idiom the theme
-            // uses for row hover.
-            const sharingCss = new Gtk.CssProvider();
-            sharingCss.load_from_string(
-                '.sharing-expander > box { background-color:'
-                + ' color-mix(in srgb, currentColor 6%, transparent);'
-                + ' border-radius: 10px;'
-                + ' margin-left: 7px; margin-right: 7px;'
-                + ' margin-top: 7px; margin-bottom: 7px; }'
-                + '.sharing-expander list.nested { background-color: transparent; }'
-                + '.sharing-expander row.header { border-bottom: none; }'
-                + '.sharing-expander list.nested > row'
-                + ' { border-bottom: none; }'
-                + '.sharing-arrow-accent { color: var(--accent-color); }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), sharingCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            sharingCssAdded = true;
-        }
+        ensurePrefsCss();
 
         const setDropHint = (row, y) => {
             const h = row.get_height() || 1;

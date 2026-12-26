@@ -96,6 +96,7 @@ function generate() {
     src = src.replace("from './js/io/keyring.js'", "from './keyring-stub.mjs'");
     src = src.replace("from './js/state/trust.js'", "from '../extension/js/state/trust.js'");
     src = src.replace("from './js/state/fmt.js'", "from '../extension/js/state/fmt.js'");
+    src = src.replace("from './js/prefs/css.js'", "from '../extension/js/prefs/css.js'");
 
     GLib.file_set_contents(UNDER_TEST, src, -1);
     return true;
