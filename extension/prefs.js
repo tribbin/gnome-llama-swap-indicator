@@ -20,6 +20,7 @@ import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
 import { fmt } from './js/state/fmt.js';
 import { ensurePrefsCss } from './js/prefs/css.js';
 import { makeSharingExpander } from './js/prefs/sharing.js';
+import { makeKeyRow } from './js/prefs/keyrow.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -529,8 +530,13 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 row.add_row(proxyRow);
             }
 
-            row.add_row(this._makeKeyRow(entry, extPath, keyFlushes,
-                () => refreshRouteState(entry)));
+            row.add_row(makeKeyRow(entry, {
+                getKey, setKey,
+                bumpKeyGeneration: () => bumpKeyGeneration(extPath),
+                pendingFlushes: keyFlushes,
+                onWritten: () => refreshRouteState(entry),
+                _,
+            }));
 
             row.add_row(makeSharingExpander(entry, { persist, _ }));
 
@@ -669,78 +675,5 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // Website button next to Settings, driven by the metadata.json url.
 
         window.add(page);
-    }
-
-    // A password entry row bound to one server's keyring slot. Populated
-    // asynchronously; writes are debounced, and the programmatic fill does
-    // not trigger a redundant write.
-    //
-    // After every successful write the key-generation counter is bumped
-    // (config.js bumpKeyGeneration): the Secret Service gives the shell no
-    // change signal, and the counter is how the prefs process tells the
-    // shell to drop its keyring cache and re-poll. onWritten, when given,
-    // runs after a successful write too: the trusted-route gate needs key
-    // presence, so a key edit re-evaluates the row's gate state.
-    //
-    // pendingFlushes is the window-level list the close flush drains, so a
-    // key typed within the debounce window of closing the dialog still lands.
-    _makeKeyRow(entry, extPath, pendingFlushes, onWritten) {
-        const row = new Adw.PasswordEntryRow({ title: _('API key') });
-        let populating = false;
-        // Set once the user edits the field, so a slow keyring read landing
-        // afterwards does not overwrite what they typed.
-        let userTyped = false;
-        // Set while an edit has not been written yet, so the close flush
-        // only fires for rows with something pending.
-        let dirty = false;
-        let debounceId = 0;
-        getKey(entry.keySlot, key => {
-            if (userTyped)
-                return;
-            if (key) {
-                populating = true;
-                row.set_text(key);
-                populating = false;
-            }
-        });
-        const writeNow = () => {
-            if (debounceId) {
-                GLib.source_remove(debounceId);
-                debounceId = 0;
-            }
-            dirty = false;
-            setKey(entry.keySlot, row.get_text(), ok => {
-                if (ok) {
-                    row.subtitle = '';
-                    bumpKeyGeneration(extPath);
-                    if (onWritten)
-                        onWritten();
-                } else {
-                    // Not stored: stay dirty for the close-flush retry, and
-                    // mark the row, or the field's text reads as a save.
-                    dirty = true;
-                    row.subtitle =
-                        _('Not saved: the keyring is unavailable');
-                }
-            });
-        };
-        row.connect('changed', () => {
-            if (populating)
-                return;
-            userTyped = true;
-            dirty = true;
-            if (debounceId)
-                GLib.source_remove(debounceId);
-            debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
-                debounceId = 0;
-                writeNow();
-                return false;
-            });
-        });
-        pendingFlushes.push(() => {
-            if (dirty)
-                writeNow();
-        });
-        return row;
     }
 }
