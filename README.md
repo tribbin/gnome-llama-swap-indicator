@@ -24,10 +24,12 @@ Download the latest release ZIP and install it:
 
     wget https://github.com/tribbin/gnome-llama-swap-indicator/releases/latest/download/llama-swap-indicator.zip
     gnome-extensions install --force llama-swap-indicator.zip
+
+Log out and back in so GNOME Shell picks up the extension, then enable it:
+
     gnome-extensions enable llama-swap-indicator@tribbin.github.io
 
-Log out and back in to load the extension. The same commands upgrade to
-a newer release.
+The same steps upgrade to a newer release.
 
 ## Configuration
 
