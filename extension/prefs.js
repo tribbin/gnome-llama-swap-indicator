@@ -18,24 +18,10 @@ import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
          isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, ownerTrustNote }
     from './js/state/trust.js';
 import { fmt } from './js/state/fmt.js';
+import { computeReorder } from './js/state/reorder.js';
 import { ensurePrefsCss } from './js/prefs/css.js';
 import { makeSharingExpander } from './js/prefs/sharing.js';
 import { makeKeyRow } from './js/prefs/keyrow.js';
-
-// Pure reorder: the new list after moving the item at fromIndex to sit
-// immediately before (insertBefore true) or after toIndex. Exported so the
-// headless prefs test can exercise it (a real drag cannot be simulated
-// headlessly). Kept free of config and widget calls on purpose.
-export function computeReorder(list, fromIndex, toIndex, insertBefore) {
-    const out = list.slice();
-    const item = out.splice(fromIndex, 1)[0];
-    // After removing the dragged item, the target's index shifts down by one if
-    // it sat after the dragged one.
-    const toAdj = (fromIndex < toIndex) ? toIndex - 1 : toIndex;
-    const insertIdx = insertBefore ? toAdj : toAdj + 1;
-    out.splice(insertIdx, 0, item);
-    return out;
-}
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
