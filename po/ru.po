@@ -118,25 +118,25 @@ msgid "Certificate problem"
 msgstr "Проблема с сертификатом"
 
 msgid "it is self-signed or issued by a private CA, like a Tailscale or homelab setup"
-msgstr "Сертификат самоподписан или выдан частным УЦ, как в настройке Tailscale или домашней лаборатории"
+msgstr "сертификат самоподписан или выдан частным УЦ, как в настройке Tailscale или домашней лаборатории"
 
 msgid "it has expired"
-msgstr "Срок действия сертификата истёк"
+msgstr "срок действия сертификата истёк"
 
 msgid "its hostname does not match the certificate"
-msgstr "Имя хоста не соответствует сертификату"
+msgstr "имя хоста не соответствует сертификату"
 
 msgid "it is not yet valid"
-msgstr "Сертификат не действителен"
+msgstr "сертификат не действителен"
 
 msgid "it has been revoked"
-msgstr "Сертификат был отозван"
+msgstr "сертификат был отозван"
 
 msgid "the system flags it as insecure"
-msgstr "Система помечает сертификат как небезопасный"
+msgstr "система помечает сертификат как небезопасный"
 
 msgid "the system does not say why"
-msgstr "Система не указывает причину"
+msgstr "система не указывает причину"
 
 msgid "Certificate"
 msgstr "Сертификат"
