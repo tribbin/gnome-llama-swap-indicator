@@ -132,7 +132,7 @@ msgid ""
 "it is self-signed or issued by a private CA, like a Tailscale or homelab "
 "setup"
 msgstr ""
-"Сертифікат самопідписаний або виданий приватним CA, як у налаштуванні Tailscale чи homelab"
+"сертифікат самопідписаний або виданий приватним CA, як у налаштуванні Tailscale чи homelab"
 
 msgid "it has expired"
 msgstr "термін дії сертифікату закінчився"
@@ -141,10 +141,10 @@ msgid "its hostname does not match the certificate"
 msgstr "імʼя хоста не відповідає сертифікату"
 
 msgid "it is not yet valid"
-msgstr "Сертифікат не дійсний"
+msgstr "сертифікат не дійсний"
 
 msgid "it has been revoked"
-msgstr "Сертифікат відкликано"
+msgstr "сертифікат відкликано"
 
 msgid "the system flags it as insecure"
 msgstr "система позначає сертифікат як небезпечний"
