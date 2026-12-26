@@ -31,6 +31,11 @@ Log out and back in so GNOME Shell picks up the extension, then enable it:
 
 The same steps upgrade to a newer release.
 
+## llama-swap setup
+
+To enable model metrics, add `--metrics` to the llama.cpp model's `cmd` in the
+llama-swap YAML.
+
 ## Configuration
 
 <img src="img/prefs.png" alt="The prefs dialog: the server list with one server, its row expanded, showing the sharing commands">
