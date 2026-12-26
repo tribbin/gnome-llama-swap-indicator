@@ -19,6 +19,7 @@ import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
     from './js/state/trust.js';
 import { fmt } from './js/state/fmt.js';
 import { ensurePrefsCss } from './js/prefs/css.js';
+import { makeSharingExpander } from './js/prefs/sharing.js';
 
 // Pure reorder: the new list after moving the item at fromIndex to sit
 // immediately before (insertBefore true) or after toIndex. Exported so the
@@ -33,20 +34,6 @@ export function computeReorder(list, fromIndex, toIndex, insertBefore) {
     const insertIdx = insertBefore ? toAdj : toAdj + 1;
     out.splice(insertIdx, 0, item);
     return out;
-}
-
-// The expander arrow is a template child; find it by its CSS class
-// rather than reaching into privates. Returns null when the tree holds
-// no arrow.
-function findArrowImage(widget) {
-    if (widget.get_css_classes().includes('expander-row-arrow'))
-        return widget;
-    for (let c = widget.get_first_child(); c; c = c.get_next_sibling()) {
-        const found = findArrowImage(c);
-        if (found)
-            return found;
-    }
-    return null;
 }
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
@@ -545,62 +532,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             row.add_row(this._makeKeyRow(entry, extPath, keyFlushes,
                 () => refreshRouteState(entry)));
 
-            // Sharing commands: optional, per server. Stored as
-            // shareStart/shareStop/shareStatus on the entry. The collapsible
-            // group starts open only when the server has commands, so an
-            // unconfigured section stays quiet.
-            const hasShareCommands = ['shareStart', 'shareStop', 'shareStatus']
-                .some(f => (entry[f] || '').trim() !== '');
-            const sharingExpander = new Adw.ExpanderRow({
-                title: _('Sharing control (optional)'),
-                subtitle: _('Scripts the menu runs to allow, block, and '
-                    + 'check access to this server.'),
-                expanded: hasShareCommands,
-            });
-            sharingExpander.add_css_class('sharing-expander');
-            // The nested expander's built-in arrow does not visually follow
-            // the expanded state in this stack, so it is hidden and a
-            // suffix arrow of ours carries the state by direct call on the
-            // property the revealer already follows: up, accented and full
-            // when expanded; down and dim when collapsed, like the server
-            // rows.
-            const builtInArrow = findArrowImage(sharingExpander);
-            if (builtInArrow)
-                builtInArrow.set_visible(false);
-            const stateArrow = new Gtk.Image({
-                icon_name: 'pan-down-symbolic',
-            });
-            sharingExpander.add_suffix(stateArrow);
-            const paintStateArrow = () => {
-                const expanded = sharingExpander.get_expanded();
-                stateArrow.icon_name = expanded
-                    ? 'pan-up-symbolic' : 'pan-down-symbolic';
-                // 0.55 is the theme's dim level for the collapsed arrow.
-                stateArrow.set_opacity(expanded ? 1 : 0.55);
-                if (expanded)
-                    stateArrow.add_css_class('sharing-arrow-accent');
-                else
-                    stateArrow.remove_css_class('sharing-arrow-accent');
-            };
-            paintStateArrow();
-            sharingExpander.connect('notify::expanded', paintStateArrow);
-            // Title-only rows: Adw.EntryRow has no subtitle property, so a
-            // r.subtitle assignment would be an inert JS property.
-            const commandRow = (field, title) => {
-                const r = new Adw.EntryRow({ title, text: entry[field] || '' });
-                r.connect('changed', () => {
-                    entry[field] = r.get_text();
-                    persist();
-                });
-                return r;
-            };
-            sharingExpander.add_row(commandRow('shareStart',
-                _('Allow command')));
-            sharingExpander.add_row(commandRow('shareStop',
-                _('Block command')));
-            sharingExpander.add_row(commandRow('shareStatus',
-                _('Status command')));
-            row.add_row(sharingExpander);
+            row.add_row(makeSharingExpander(entry, { persist, _ }));
 
             // Initial badge state: the gate decision needs the key presence,
             // so it lands when the keyring read does.
