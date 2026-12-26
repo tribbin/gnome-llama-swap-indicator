@@ -37,6 +37,7 @@ import { readConfig, writeConfig, normalizeEntry, bumps,
          simulateExternalChange } from './config-stub.mjs';
 import { writes as keyringWrites, seedKey } from './keyring-stub.mjs';
 import { isPlaintextRemote } from '../extension/js/io/config.js';
+import { computeReorder } from '../extension/js/state/reorder.js';
 
 const _url = import.meta.url.replace(/^file:\/\//, '');
 const HERE = GLib.path_get_dirname(_url);            // test/
@@ -96,6 +97,10 @@ function generate() {
     src = src.replace("from './js/io/keyring.js'", "from './keyring-stub.mjs'");
     src = src.replace("from './js/state/trust.js'", "from '../extension/js/state/trust.js'");
     src = src.replace("from './js/state/fmt.js'", "from '../extension/js/state/fmt.js'");
+    src = src.replace("from './js/state/reorder.js'", "from '../extension/js/state/reorder.js'");
+    src = src.replace("from './js/prefs/css.js'", "from '../extension/js/prefs/css.js'");
+    src = src.replace("from './js/prefs/sharing.js'", "from '../extension/js/prefs/sharing.js'");
+    src = src.replace("from './js/prefs/keyrow.js'", "from '../extension/js/prefs/keyrow.js'");
 
     GLib.file_set_contents(UNDER_TEST, src, -1);
     return true;
@@ -198,7 +203,6 @@ async function main() {
 
     try {
         const mod = await import('./prefs-under-test.mjs');
-        const computeReorder = mod.computeReorder;
         const PrefsClass = mod.default;
 
         section('isPlaintextRemote (pure)');

@@ -18,43 +18,10 @@ import { isTrusted, blockDecision, hostFromUrl, trustDialogCopy,
          isHttpsUrl, tlsCertReason, tlsTrustDialogCopy, ownerTrustNote }
     from './js/state/trust.js';
 import { fmt } from './js/state/fmt.js';
-
-// Pure reorder: the new list after moving the item at fromIndex to sit
-// immediately before (insertBefore true) or after toIndex. Exported so the
-// headless prefs test can exercise it (a real drag cannot be simulated
-// headlessly). Kept free of config and widget calls on purpose.
-export function computeReorder(list, fromIndex, toIndex, insertBefore) {
-    const out = list.slice();
-    const item = out.splice(fromIndex, 1)[0];
-    // After removing the dragged item, the target's index shifts down by one if
-    // it sat after the dragged one.
-    const toAdj = (fromIndex < toIndex) ? toIndex - 1 : toIndex;
-    const insertIdx = insertBefore ? toAdj : toAdj + 1;
-    out.splice(insertIdx, 0, item);
-    return out;
-}
-
-// The drop-hint CSS is display-global, so register it only once even if the
-// dialog is filled more than once in the same process.
-let dropHintCssAdded = false;
-// Same for the plaintext-warning tint.
-let warnTintCssAdded = false;
-// Same for the sharing card and arrow.
-let sharingCssAdded = false;
-
-// The expander arrow is a template child; find it by its CSS class
-// rather than reaching into privates. Returns null when the tree holds
-// no arrow.
-function findArrowImage(widget) {
-    if (widget.get_css_classes().includes('expander-row-arrow'))
-        return widget;
-    for (let c = widget.get_first_child(); c; c = c.get_next_sibling()) {
-        const found = findArrowImage(c);
-        if (found)
-            return found;
-    }
-    return null;
-}
+import { computeReorder } from './js/state/reorder.js';
+import { ensurePrefsCss } from './js/prefs/css.js';
+import { makeSharingExpander } from './js/prefs/sharing.js';
+import { makeKeyRow } from './js/prefs/keyrow.js';
 
 export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -265,60 +232,7 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
             return true;
         };
 
-        // Drop-position feedback: while a drag hovers a row, mark the edge
-        // the row would be inserted at (top = before, bottom = after), the
-        // same y < h/2 decision handleDrop makes. The CSS is registered once;
-        // each row's DropTarget toggles the classes.
-        if (!dropHintCssAdded) {
-            const dropHintCss = new Gtk.CssProvider();
-            dropHintCss.load_from_string(
-                '.drop-before { box-shadow: inset 0 3px 0 0 #3584e4; }'
-                + '.drop-after { box-shadow: inset 0 -3px 0 0 #3584e4; }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), dropHintCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            dropHintCssAdded = true;
-        }
-        if (!warnTintCssAdded) {
-            // The plaintext and certificate tints, and the blocked marking.
-            // The expander row's title label carries the `title` class
-            // inside the row's header, which is what the gray scopes to;
-            // #9a9996 is a legacy GTK gray that reads as dimmed on light
-            // and dark alike.
-            const warnTintCss = new Gtk.CssProvider();
-            warnTintCss.load_from_string(
-                '.plaintext-warning { color: #cd9309; }'
-                + '.tls-warning { color: #cd9309; }'
-                + '.route-blocked label.title { color: #9a9996; }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), warnTintCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            warnTintCssAdded = true;
-        }
-        if (!sharingCssAdded) {
-            // The sharing unit, header and commands alike, is one tinted
-            // card: the tint and the inset live on the expander's own box,
-            // a plain child, because GtkListBox ignores margins on its rows
-            // and the header is not a row of the content list. currentColor
-            // keeps the tint right in light and dark, the idiom the theme
-            // uses for row hover.
-            const sharingCss = new Gtk.CssProvider();
-            sharingCss.load_from_string(
-                '.sharing-expander > box { background-color:'
-                + ' color-mix(in srgb, currentColor 6%, transparent);'
-                + ' border-radius: 10px;'
-                + ' margin-left: 7px; margin-right: 7px;'
-                + ' margin-top: 7px; margin-bottom: 7px; }'
-                + '.sharing-expander list.nested { background-color: transparent; }'
-                + '.sharing-expander row.header { border-bottom: none; }'
-                + '.sharing-expander list.nested > row'
-                + ' { border-bottom: none; }'
-                + '.sharing-arrow-accent { color: var(--accent-color); }');
-            Gtk.StyleContext.add_provider_for_display(
-                Gdk.Display.get_default(), sharingCss,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
-            sharingCssAdded = true;
-        }
+        ensurePrefsCss();
 
         const setDropHint = (row, y) => {
             const h = row.get_height() || 1;
@@ -602,65 +516,15 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
                 row.add_row(proxyRow);
             }
 
-            row.add_row(this._makeKeyRow(entry, extPath, keyFlushes,
-                () => refreshRouteState(entry)));
+            row.add_row(makeKeyRow(entry, {
+                getKey, setKey,
+                bumpKeyGeneration: () => bumpKeyGeneration(extPath),
+                pendingFlushes: keyFlushes,
+                onWritten: () => refreshRouteState(entry),
+                _,
+            }));
 
-            // Sharing commands: optional, per server. Stored as
-            // shareStart/shareStop/shareStatus on the entry. The collapsible
-            // group starts open only when the server has commands, so an
-            // unconfigured section stays quiet.
-            const hasShareCommands = ['shareStart', 'shareStop', 'shareStatus']
-                .some(f => (entry[f] || '').trim() !== '');
-            const sharingExpander = new Adw.ExpanderRow({
-                title: _('Sharing control (optional)'),
-                subtitle: _('Scripts the menu runs to allow, block, and '
-                    + 'check access to this server.'),
-                expanded: hasShareCommands,
-            });
-            sharingExpander.add_css_class('sharing-expander');
-            // The nested expander's built-in arrow does not visually follow
-            // the expanded state in this stack, so it is hidden and a
-            // suffix arrow of ours carries the state by direct call on the
-            // property the revealer already follows: up, accented and full
-            // when expanded; down and dim when collapsed, like the server
-            // rows.
-            const builtInArrow = findArrowImage(sharingExpander);
-            if (builtInArrow)
-                builtInArrow.set_visible(false);
-            const stateArrow = new Gtk.Image({
-                icon_name: 'pan-down-symbolic',
-            });
-            sharingExpander.add_suffix(stateArrow);
-            const paintStateArrow = () => {
-                const expanded = sharingExpander.get_expanded();
-                stateArrow.icon_name = expanded
-                    ? 'pan-up-symbolic' : 'pan-down-symbolic';
-                // 0.55 is the theme's dim level for the collapsed arrow.
-                stateArrow.set_opacity(expanded ? 1 : 0.55);
-                if (expanded)
-                    stateArrow.add_css_class('sharing-arrow-accent');
-                else
-                    stateArrow.remove_css_class('sharing-arrow-accent');
-            };
-            paintStateArrow();
-            sharingExpander.connect('notify::expanded', paintStateArrow);
-            // Title-only rows: Adw.EntryRow has no subtitle property, so a
-            // r.subtitle assignment would be an inert JS property.
-            const commandRow = (field, title) => {
-                const r = new Adw.EntryRow({ title, text: entry[field] || '' });
-                r.connect('changed', () => {
-                    entry[field] = r.get_text();
-                    persist();
-                });
-                return r;
-            };
-            sharingExpander.add_row(commandRow('shareStart',
-                _('Allow command')));
-            sharingExpander.add_row(commandRow('shareStop',
-                _('Block command')));
-            sharingExpander.add_row(commandRow('shareStatus',
-                _('Status command')));
-            row.add_row(sharingExpander);
+            row.add_row(makeSharingExpander(entry, { persist, _ }));
 
             // Initial badge state: the gate decision needs the key presence,
             // so it lands when the keyring read does.
@@ -797,78 +661,5 @@ export default class LlamaSwapIndicatorPrefs extends ExtensionPreferences {
         // Website button next to Settings, driven by the metadata.json url.
 
         window.add(page);
-    }
-
-    // A password entry row bound to one server's keyring slot. Populated
-    // asynchronously; writes are debounced, and the programmatic fill does
-    // not trigger a redundant write.
-    //
-    // After every successful write the key-generation counter is bumped
-    // (config.js bumpKeyGeneration): the Secret Service gives the shell no
-    // change signal, and the counter is how the prefs process tells the
-    // shell to drop its keyring cache and re-poll. onWritten, when given,
-    // runs after a successful write too: the trusted-route gate needs key
-    // presence, so a key edit re-evaluates the row's gate state.
-    //
-    // pendingFlushes is the window-level list the close flush drains, so a
-    // key typed within the debounce window of closing the dialog still lands.
-    _makeKeyRow(entry, extPath, pendingFlushes, onWritten) {
-        const row = new Adw.PasswordEntryRow({ title: _('API key') });
-        let populating = false;
-        // Set once the user edits the field, so a slow keyring read landing
-        // afterwards does not overwrite what they typed.
-        let userTyped = false;
-        // Set while an edit has not been written yet, so the close flush
-        // only fires for rows with something pending.
-        let dirty = false;
-        let debounceId = 0;
-        getKey(entry.keySlot, key => {
-            if (userTyped)
-                return;
-            if (key) {
-                populating = true;
-                row.set_text(key);
-                populating = false;
-            }
-        });
-        const writeNow = () => {
-            if (debounceId) {
-                GLib.source_remove(debounceId);
-                debounceId = 0;
-            }
-            dirty = false;
-            setKey(entry.keySlot, row.get_text(), ok => {
-                if (ok) {
-                    row.subtitle = '';
-                    bumpKeyGeneration(extPath);
-                    if (onWritten)
-                        onWritten();
-                } else {
-                    // Not stored: stay dirty for the close-flush retry, and
-                    // mark the row, or the field's text reads as a save.
-                    dirty = true;
-                    row.subtitle =
-                        _('Not saved: the keyring is unavailable');
-                }
-            });
-        };
-        row.connect('changed', () => {
-            if (populating)
-                return;
-            userTyped = true;
-            dirty = true;
-            if (debounceId)
-                GLib.source_remove(debounceId);
-            debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
-                debounceId = 0;
-                writeNow();
-                return false;
-            });
-        });
-        pendingFlushes.push(() => {
-            if (dirty)
-                writeNow();
-        });
-        return row;
     }
 }
